@@ -16,10 +16,10 @@ interface SslStore {
   checkStatus: () => Promise<void>
   installMkcert: () => Promise<void>
   installCa: () => Promise<void>
-  generateCertificate: (domain: string) => Promise<void>
+  generateCertificate: (domain: string) => Promise<boolean>
   removeCertificate: (domain: string) => Promise<void>
   fetchCertificates: () => Promise<void>
-  addDnsEntry: (domain: string, ip: string) => Promise<void>
+  addDnsEntry: (domain: string, ip: string) => Promise<boolean>
   removeDnsEntry: (domain: string) => Promise<void>
   fetchDnsEntries: () => Promise<void>
   fetchResolverStatus: () => Promise<void>
@@ -67,7 +67,9 @@ export const useSslStore = create<SslStore>((set, get) => ({
       await tauri.sslInstallCa()
       set({ caInstalled: true, loading: false })
     } catch (err) {
-      set({ error: String(err), loading: false })
+      const msg = String(err)
+      set({ error: msg, loading: false })
+      toast.error("Failed to install Root CA", { description: msg })
     }
   },
 
@@ -75,8 +77,12 @@ export const useSslStore = create<SslStore>((set, get) => ({
     try {
       await tauri.sslGenerateCertificate(domain)
       await get().fetchCertificates()
+      return true
     } catch (err) {
-      set({ error: String(err) })
+      const msg = String(err)
+      set({ error: msg })
+      toast.error("Failed to generate certificate", { description: msg })
+      return false
     }
   },
 
@@ -103,8 +109,12 @@ export const useSslStore = create<SslStore>((set, get) => ({
     try {
       await tauri.dnsAddEntry(domain, ip)
       await get().fetchDnsEntries()
+      return true
     } catch (err) {
-      set({ error: String(err) })
+      const msg = String(err)
+      set({ error: msg })
+      toast.error("Failed to add DNS entry", { description: msg })
+      return false
     }
   },
 
@@ -113,7 +123,9 @@ export const useSslStore = create<SslStore>((set, get) => ({
       await tauri.dnsRemoveEntry(domain)
       await get().fetchDnsEntries()
     } catch (err) {
-      set({ error: String(err) })
+      const msg = String(err)
+      set({ error: msg })
+      toast.error("Failed to remove DNS entry", { description: msg })
     }
   },
 

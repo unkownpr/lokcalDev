@@ -135,6 +135,7 @@ impl MariaDbManager {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn emit_progress(app: &AppHandle, status: &str, message: &str) {
         let _ = app.emit(
             "download-progress",
@@ -187,7 +188,7 @@ impl MariaDbManager {
         Self::emit_progress(app, "extracting", "Installing MariaDB via Homebrew...");
 
         let install = utils::run_blocking(|| {
-            Command::new("brew")
+            Command::new(utils::brew_path())
                 .args(["install", "mariadb"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -241,7 +242,7 @@ impl MariaDbManager {
         let _ = std::fs::remove_file(&archive_path);
 
         // Flatten: extracted zip creates mariadb-11.4.10-winx64/ subdirectory
-        utils::flatten_extracted_dir(&base_dir, "mariadb-")?;
+        utils::flatten_extracted_dir(&base_dir, &format!("mariadb-{}-winx64", version))?;
 
         Ok(Self::get_info())
     }
@@ -317,15 +318,10 @@ impl MariaDbManager {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let stderr_lower = stderr.to_lowercase();
-            // Check if it really failed (not just warnings)
-            if stderr_lower.contains("error") && !data_dir.join("mysql").exists() {
-                return Err(AppError::Process(format!(
-                    "mysql_install_db failed: {}",
-                    stderr
-                )));
-            }
-            log::warn!("mysql_install_db stderr (non-fatal): {}", stderr);
+            return Err(AppError::Process(format!(
+                "mysql_install_db failed: {}",
+                stderr
+            )));
         }
 
         log::info!("MariaDB initialized in {}", data_dir.display());
@@ -408,8 +404,13 @@ impl MariaDbManager {
         if pid_path.exists() {
             if let Ok(pid_str) = std::fs::read_to_string(&pid_path) {
                 if let Ok(pid) = pid_str.trim().parse::<u32>() {
-                    // InnoDB shutdown can take a while; wait so a restart doesn't hit the port/datadir lock
-                    utils::stop_process(pid, std::time::Duration::from_secs(30));
+                    // A stale PID (e.g. after a reboot) may now belong to an unrelated process
+                    if utils::is_our_process(pid, &["mariadbd", "mysqld"]) {
+                        // InnoDB shutdown can take a while; wait so a restart doesn't hit the port/datadir lock
+                        utils::stop_process(pid, std::time::Duration::from_secs(30));
+                    } else {
+                        log::info!("MariaDB PID {} is stale, not signalling it", pid);
+                    }
                 }
             }
             let _ = std::fs::remove_file(&pid_path);
@@ -456,18 +457,34 @@ impl MariaDbManager {
         Ok(databases)
     }
 
-    pub fn create_database(name: &str) -> Result<(), AppError> {
-        let mysql = Self::get_mysql_binary();
-        if !mysql.exists() {
-            return Err(AppError::NotFound("MariaDB is not installed".to_string()));
-        }
-
+    /// Validate a database name: it is interpolated into SQL, and the system schemas
+    /// must not be created or dropped from the UI.
+    fn validate_db_name(name: &str) -> Result<(), AppError> {
         if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return Err(AppError::Config(
                 "Database name can only contain alphanumeric characters and underscores"
                     .to_string(),
             ));
         }
+        if ["mysql", "sys", "performance_schema", "information_schema"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(name))
+        {
+            return Err(AppError::Config(format!(
+                "'{}' is a system database and cannot be changed",
+                name
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn create_database(name: &str) -> Result<(), AppError> {
+        let mysql = Self::get_mysql_binary();
+        if !mysql.exists() {
+            return Err(AppError::NotFound("MariaDB is not installed".to_string()));
+        }
+
+        Self::validate_db_name(name)?;
 
         let conn_args = Self::get_connection_args();
         let mut cmd = Command::new(&mysql);
@@ -497,13 +514,7 @@ impl MariaDbManager {
             return Err(AppError::NotFound("MariaDB is not installed".to_string()));
         }
 
-        // Validate database name to prevent SQL injection
-        if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            return Err(AppError::Config(
-                "Database name can only contain alphanumeric characters and underscores"
-                    .to_string(),
-            ));
-        }
+        Self::validate_db_name(name)?;
 
         let conn_args = Self::get_connection_args();
         let mut cmd = Command::new(&mysql);
@@ -525,5 +536,18 @@ impl MariaDbManager {
 
         log::info!("Dropped database: {}", name);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_db_name_rejects_system_schemas() {
+        for bad in ["mysql", "MySQL", "sys", "information_schema", "Performance_Schema", "a-b", "x`; DROP"] {
+            assert!(MariaDbManager::validate_db_name(bad).is_err(), "accepted {:?}", bad);
+        }
+        assert!(MariaDbManager::validate_db_name("my_app").is_ok());
     }
 }

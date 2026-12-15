@@ -102,7 +102,10 @@ impl AppConfig {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, self.to_disk_toml()?)?;
+        // Write-then-rename: a reader never sees a half-written file.
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, self.to_disk_toml()?)?;
+        std::fs::rename(&tmp, &path)?;
         Ok(())
     }
 

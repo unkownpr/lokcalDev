@@ -87,7 +87,7 @@ impl PhpMyAdminManager {
         let _ = std::fs::remove_file(&archive_path);
 
         // Flatten: zip creates phpMyAdmin-5.2.2-all-languages/ subdirectory
-        utils::flatten_extracted_dir(&pma_dir, "phpMyAdmin-")?;
+        utils::flatten_extracted_dir(&pma_dir, &format!("phpMyAdmin-{}-all-languages", PHPMYADMIN_VERSION))?;
 
         // Write config
         Self::create_config()?;

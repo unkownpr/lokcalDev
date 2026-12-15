@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { Progress } from "@/components/ui/progress"
 import { Download, Loader2, CheckCircle2, XCircle } from "lucide-react"
@@ -17,15 +17,19 @@ const LABELS: Record<string, string> = {
 
 export function GlobalDownloadBar() {
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({})
+  const removeTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   useEffect(() => {
     const unlisten = listen<DownloadProgress>("download-progress", (event) => {
       const p = event.payload
       setDownloads((prev) => ({ ...prev, [p.id]: p }))
 
+      // A new event for this id supersedes a pending removal of its previous entry
+      clearTimeout(removeTimers.current[p.id])
+
       // Auto-remove completed/failed downloads after delay
       if (p.status === "completed" || p.status === "failed") {
-        setTimeout(() => {
+        removeTimers.current[p.id] = setTimeout(() => {
           setDownloads((prev) => {
             const next = { ...prev }
             delete next[p.id]
@@ -35,8 +39,10 @@ export function GlobalDownloadBar() {
       }
     })
 
+    const timers = removeTimers.current
     return () => {
       unlisten.then((fn) => fn())
+      Object.values(timers).forEach(clearTimeout)
     }
   }, [])
 

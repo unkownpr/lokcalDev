@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { EmptyState } from "@/components/shared/EmptyState"
+import { getSiteUrl } from "@/lib/siteUrl"
 import { SiteCreateDialog } from "@/components/shared/SiteCreateDialog"
 import { StatusIndicator } from "@/components/layout/StatusIndicator"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
@@ -49,16 +50,7 @@ export function SitesPage() {
       })
       return
     }
-    open(getSiteUrl(domain, ssl))
-  }
-
-  const getSiteUrl = (domain: string, ssl: boolean) => {
-    if (ssl) {
-      const portSuffix = nginxSslPort === 443 ? "" : `:${nginxSslPort}`
-      return `https://${domain}${portSuffix}`
-    }
-    const portSuffix = nginxPort === 80 ? "" : `:${nginxPort}`
-    return `http://${domain}${portSuffix}`
+    open(getSiteUrl(domain, ssl, nginxPort, nginxSslPort))
   }
 
   const installedPhpVersions = versions.filter((v) => v.installed).map((v) => v.version)
@@ -68,9 +60,7 @@ export function SitesPage() {
       <PageHeader title="Sites" description="Manage your local websites">
         <SiteCreateDialog
           phpVersions={installedPhpVersions}
-          onSubmit={async (name, domain, documentRoot, phpVersion, ssl, template) => {
-            await createSite(name, domain, documentRoot, phpVersion, ssl, template)
-          }}
+          onSubmit={createSite}
         />
       </PageHeader>
 
@@ -133,7 +123,7 @@ export function SitesPage() {
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {getSiteUrl(site.domain, site.ssl)}
+                      {getSiteUrl(site.domain, site.ssl, nginxPort, nginxSslPort)}
                     </p>
                   </div>
                 </div>

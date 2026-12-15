@@ -24,7 +24,7 @@ olc:
 		|| fail "GitHub Action not pinned to a commit SHA"; \
 	! grep -rnE 'archive/refs/heads/|dangerouslySetInnerHTML|rehype-raw' src-tauri/src src \
 		|| fail "unpinned branch download or raw HTML rendering"; \
-	python3 .claude/test-kalitesi.py src-tauri/src src; \
+	python3 .claude/test-kalitesi.py tests; \
 	echo "OLC: GEÇTİ"
 
 qa: olc

@@ -38,7 +38,7 @@ impl DnsManager {
 
     fn read_hosts() -> Result<String, AppError> {
         std::fs::read_to_string(Self::get_hosts_path())
-            .map_err(|e| AppError::Io(e))
+            .map_err(AppError::Io)
     }
 
     fn get_lokcal_entries(content: &str) -> Vec<DnsEntry> {
@@ -289,6 +289,15 @@ impl DnsManager {
     }
 
     pub fn get_resolver_status(tld: &str) -> ResolverStatus {
+        // `tld` becomes the path /etc/resolver/<tld>
+        if utils::validate_domain(tld).is_err() {
+            return ResolverStatus {
+                resolver_exists: false,
+                dnsmasq_installed: false,
+                dnsmasq_running: false,
+                configured: false,
+            };
+        }
         #[cfg(target_os = "macos")]
         {
             let dnsmasq_installed = Self::is_dnsmasq_installed();
@@ -375,11 +384,11 @@ impl DnsManager {
             // must be restarted after a config change: SIGHUP does not re-read port=/address=.
             if changed || !Self::is_dnsmasq_running() {
                 // Stop any old/running service first (ignore errors)
-                let _ = std::process::Command::new("brew")
+                let _ = std::process::Command::new(utils::brew_path())
                     .args(["services", "stop", "dnsmasq"])
                     .output();
 
-                let output = std::process::Command::new("brew")
+                let output = std::process::Command::new(utils::brew_path())
                     .args(["services", "start", "dnsmasq"])
                     .output()
                     .map_err(|e| AppError::Process(format!("Failed to start dnsmasq: {}", e)))?;
@@ -415,7 +424,7 @@ impl DnsManager {
             // 1. Install dnsmasq if not present (no sudo)
             if !Self::is_dnsmasq_installed() {
                 log::info!("Installing dnsmasq via Homebrew...");
-                let output = std::process::Command::new("brew")
+                let output = std::process::Command::new(utils::brew_path())
                     .args(["install", "dnsmasq"])
                     .output()
                     .map_err(|e| AppError::Process(format!("Failed to install dnsmasq: {}", e)))?;
@@ -475,5 +484,45 @@ impl DnsManager {
             let _ = tld;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(domain: &str) -> DnsEntry {
+        DnsEntry { domain: domain.to_string(), ip: "127.0.0.1".to_string() }
+    }
+
+    #[test]
+    fn hosts_block_round_trip() {
+        let hosts = "127.0.0.1 localhost\n";
+        let built = DnsManager::build_hosts_content(hosts, &[entry("a.test")]);
+        assert_eq!(
+            built,
+            "127.0.0.1 localhost\n\n# LokcalDev START\n127.0.0.1 a.test\n# LokcalDev END\n"
+        );
+        let parsed = DnsManager::get_lokcal_entries(&built);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].domain, "a.test");
+        assert_eq!(parsed[0].ip, "127.0.0.1");
+    }
+
+    #[test]
+    fn hosts_block_is_not_duplicated() {
+        let once = DnsManager::build_hosts_content("127.0.0.1 localhost\n", &[entry("a.test")]);
+        let twice = DnsManager::build_hosts_content(&once, &[entry("a.test")]);
+        assert_eq!(twice.matches("# LokcalDev START").count(), 1);
+        assert_eq!(twice.matches("127.0.0.1 a.test").count(), 1);
+    }
+
+    #[test]
+    fn empty_entries_remove_block_and_keep_other_lines() {
+        let hosts = "127.0.0.1 localhost\n\n# LokcalDev START\n127.0.0.1 a.test\n# LokcalDev END\n::1 localhost\n";
+        assert_eq!(
+            DnsManager::build_hosts_content(hosts, &[]),
+            "127.0.0.1 localhost\n\n::1 localhost\n"
+        );
     }
 }

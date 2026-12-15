@@ -15,6 +15,7 @@ import { StatusIndicator } from "@/components/layout/StatusIndicator"
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { usePhpStore } from "@/stores/phpStore"
 import { useDownloadProgress } from "@/hooks/useDownloadProgress"
+import { splitSize } from "@/lib/phpSize"
 
 const QUICK_SETTINGS = [
   { key: "memory_limit", label: "Memory Limit", desc: "Maximum memory a script can use", type: "size" as const },
@@ -30,6 +31,87 @@ const QUICK_SETTINGS = [
   { key: "date.timezone", label: "Timezone", desc: "Default timezone", type: "select" as const,
     options: ["UTC", "Europe/Istanbul", "Europe/London", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Asia/Shanghai", "Asia/Dubai", "Australia/Sydney", "Pacific/Auckland"] },
 ]
+
+// The inputs keep their own text: the store value only changes after the debounced backend write,
+// so a value bound straight to it would revert every keystroke. Empty input is never written.
+function SizeSetting({ label, desc, value, onCommit }: { label: string; desc: string; value: string; onCommit: (v: string) => void }) {
+  const [seen, setSeen] = useState(value)
+  const [num, setNum] = useState(splitSize(value).value)
+  const [unit, setUnit] = useState(splitSize(value).unit)
+  if (value !== seen) {
+    const parts = splitSize(value)
+    setSeen(value)
+    setNum(parts.value)
+    setUnit(parts.unit)
+  }
+
+  const commit = (n: string, u: string) => {
+    if (n === "") return
+    onCommit(n === "-1" ? n : n + u)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-sm">{label}</Label>
+      <p className="text-xs text-muted-foreground">{desc}</p>
+      <div className="flex gap-1.5">
+        <Input
+          type="number"
+          value={num}
+          className="flex-1"
+          onChange={(e) => {
+            setNum(e.target.value)
+            commit(e.target.value, unit)
+          }}
+        />
+        <Select
+          value={unit}
+          onValueChange={(u) => {
+            setUnit(u)
+            commit(num, u)
+          }}
+        >
+          <SelectTrigger className="w-18">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="K">K</SelectItem>
+            <SelectItem value="M">M</SelectItem>
+            <SelectItem value="G">G</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  )
+}
+
+function NumberSetting({ label, desc, suffix, value, onCommit }: { label: string; desc: string; suffix?: string; value: string; onCommit: (v: string) => void }) {
+  const [seen, setSeen] = useState(value)
+  const [text, setText] = useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    setText(value)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-sm">{label}</Label>
+      <p className="text-xs text-muted-foreground">{desc}</p>
+      <div className="flex gap-1.5 items-center">
+        <Input
+          type="number"
+          value={text}
+          className="flex-1"
+          onChange={(e) => {
+            setText(e.target.value)
+            if (e.target.value !== "") onCommit(e.target.value)
+          }}
+        />
+        {suffix && <span className="text-xs text-muted-foreground w-8">{suffix}</span>}
+      </div>
+    </div>
+  )
+}
 
 export function PhpPage() {
   const {
@@ -235,62 +317,27 @@ export function PhpPage() {
                     const currentValue = directive?.value ?? ""
 
                     if (setting.type === "size") {
-                      const numericPart = currentValue.replace(/[^\d]/g, "")
-                      const suffixPart = currentValue.replace(/[\d]/g, "").trim() || "M"
                       return (
-                        <div key={setting.key} className="space-y-1.5">
-                          <Label className="text-sm">{setting.label}</Label>
-                          <p className="text-xs text-muted-foreground">{setting.desc}</p>
-                          <div className="flex gap-1.5">
-                            <Input
-                              type="number"
-                              value={numericPart}
-                              className="flex-1"
-                              onChange={(e) => {
-                                const newVal = e.target.value + suffixPart
-                                debouncedSetIni(selectedVersion, setting.key, newVal)
-                              }}
-                            />
-                            <Select
-                              value={suffixPart}
-                              onValueChange={(s) => {
-                                const newVal = numericPart + s
-                                debouncedSetIni(selectedVersion, setting.key, newVal)
-                              }}
-                            >
-                              <SelectTrigger className="w-18">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="K">K</SelectItem>
-                                <SelectItem value="M">M</SelectItem>
-                                <SelectItem value="G">G</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
+                        <SizeSetting
+                          key={setting.key}
+                          label={setting.label}
+                          desc={setting.desc}
+                          value={currentValue}
+                          onCommit={(v) => debouncedSetIni(selectedVersion, setting.key, v)}
+                        />
                       )
                     }
 
                     if (setting.type === "number") {
                       return (
-                        <div key={setting.key} className="space-y-1.5">
-                          <Label className="text-sm">{setting.label}</Label>
-                          <p className="text-xs text-muted-foreground">{setting.desc}</p>
-                          <div className="flex gap-1.5 items-center">
-                            <Input
-                              type="number"
-                              value={currentValue}
-                              className="flex-1"
-                              onChange={(e) => {
-                                debouncedSetIni(selectedVersion, setting.key, e.target.value)
-                              }}
-                            />
-                            {setting.suffix && (
-                              <span className="text-xs text-muted-foreground w-8">{setting.suffix}</span>
-                            )}
-                          </div>
-                        </div>
+                        <NumberSetting
+                          key={setting.key}
+                          label={setting.label}
+                          desc={setting.desc}
+                          suffix={setting.suffix}
+                          value={currentValue}
+                          onCommit={(v) => debouncedSetIni(selectedVersion, setting.key, v)}
+                        />
                       )
                     }
 

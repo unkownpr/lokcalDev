@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog"
 import { Textarea } from "@/components/ui/textarea"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { RefreshCw, Loader2, CheckCircle2, ExternalLink, Search, ChevronsUpDown, Check } from "lucide-react"
@@ -53,24 +54,27 @@ export function SettingsPage() {
     }
   }, [config])
 
-  // Fetch models when API key is available
-  const fetchModels = async (apiKey: string) => {
-    if (!apiKey || apiKey.length < 10) return
-    setModelsLoading(true)
-    setModelsError(null)
-    try {
-      const result = await aiFetchModels(apiKey)
-      setModels(result)
-    } catch (err) {
-      setModelsError(String(err))
-    } finally {
-      setModelsLoading(false)
-    }
-  }
-
+  // Fetch models for the API key once typing pauses; ignore responses for an older key
   useEffect(() => {
-    if (form?.openrouterApiKey) {
-      fetchModels(form.openrouterApiKey)
+    const apiKey = form?.openrouterApiKey
+    if (!apiKey || apiKey.length < 10) return
+    let stale = false
+    const timer = setTimeout(async () => {
+      setModelsLoading(true)
+      setModelsError(null)
+      try {
+        const result = await aiFetchModels(apiKey)
+        if (!stale) setModels(result)
+      } catch (err) {
+        if (!stale) setModelsError(String(err))
+      } finally {
+        if (!stale) setModelsLoading(false)
+      }
+    }, 500)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+      setModelsLoading(false)
     }
   }, [form?.openrouterApiKey])
 
@@ -103,9 +107,17 @@ export function SettingsPage() {
     <div>
       <PageHeader title="Settings" description="Configure LokcalDev preferences">
         <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={resetSettings}>
-            Reset to Defaults
-          </Button>
+          <ConfirmDialog
+            trigger={
+              <Button size="sm" variant="outline">
+                Reset to Defaults
+              </Button>
+            }
+            title="Reset all settings?"
+            description="This restores every setting to its default value, including the OpenRouter API key."
+            confirmLabel="Reset"
+            onConfirm={resetSettings}
+          />
           <Button size="sm" onClick={handleSave}>
             {saved ? "Saved!" : "Save Settings"}
           </Button>

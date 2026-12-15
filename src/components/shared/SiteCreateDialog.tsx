@@ -29,7 +29,7 @@ interface SiteCreateDialogProps {
     phpVersion: string,
     ssl: boolean,
     template?: string,
-  ) => Promise<void>
+  ) => Promise<boolean>
   phpVersions?: string[]
 }
 
@@ -62,7 +62,8 @@ export function SiteCreateDialog({ onSubmit, phpVersions = [] }: SiteCreateDialo
     if (!name || !domain || !documentRoot) return
     setSubmitting(true)
     try {
-      await onSubmit(name, domain, documentRoot, phpVersion, ssl, template === "blank" ? undefined : template)
+      const ok = await onSubmit(name, domain, documentRoot, phpVersion, ssl, template === "blank" ? undefined : template)
+      if (!ok) return
       setOpen(false)
       setName("")
       setDomain("")
