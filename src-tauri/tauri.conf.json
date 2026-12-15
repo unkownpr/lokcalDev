@@ -27,10 +27,10 @@
       "csp": {
         "default-src": "'self'",
         "connect-src": "ipc: http://ipc.localhost",
-        "img-src": "'self' data: https://ssilistre.dev",
+        "img-src": "'self' data:",
         "style-src": "'self' 'unsafe-inline'"
       },
-      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173 https://ssilistre.dev",
+      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
