@@ -2,6 +2,7 @@ use crate::error::AppError;
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tar::Archive;
@@ -45,11 +46,27 @@ impl DownloadManager {
         );
     }
 
+    /// Compare a computed SHA-256 (hex) with the pinned one. Everything we download
+    /// and then execute (mkcert, nginx, MariaDB, PHP, phpMyAdmin) is pinned this way.
+    fn verify_sha256(actual: &str, expected: &str) -> Result<(), AppError> {
+        if actual.eq_ignore_ascii_case(expected) {
+            Ok(())
+        } else {
+            Err(AppError::Download(format!(
+                "Checksum mismatch: expected {}, got {}",
+                expected, actual
+            )))
+        }
+    }
+
+    /// Download `url` to `dest`. When `expected_sha256` is given the file is only
+    /// moved into place if its SHA-256 matches; otherwise it is deleted.
     pub async fn download_file(
         app: &AppHandle,
         id: &str,
         url: &str,
         dest: &Path,
+        expected_sha256: Option<&str>,
     ) -> Result<PathBuf, AppError> {
         log::info!("Downloading {} to {}", url, dest.display());
 
@@ -112,9 +129,11 @@ impl DownloadManager {
         // `async move` takes ownership of `file`, so it is closed before the rename
         // and before the cleanup below (required on Windows).
         let result: Result<u64, AppError> = async move {
+            let mut hasher = Sha256::new();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(|e| AppError::Download(format!("Stream error: {}", e)))?;
                 file.write_all(&chunk)?;
+                hasher.update(&chunk);
                 downloaded += chunk.len() as u64;
 
                 // Throttle events to every 100ms to avoid flooding
@@ -126,6 +145,9 @@ impl DownloadManager {
             }
             file.flush()?;
             drop(file);
+            if let Some(expected) = expected_sha256 {
+                Self::verify_sha256(&hex::encode(hasher.finalize()), expected)?;
+            }
             std::fs::rename(tmp_path, dest)?;
             Ok(downloaded)
         }
@@ -229,5 +251,28 @@ impl DownloadManager {
 
         log::info!("ZIP extraction complete: {}", dest_dir.display());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SHA-256 of the three bytes "abc" (FIPS 180-2 test vector).
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn verify_sha256_accepts_matching_hash_in_any_case() {
+        let actual = hex::encode(Sha256::digest(b"abc"));
+        assert_eq!(actual, ABC);
+        assert!(DownloadManager::verify_sha256(&actual, ABC).is_ok());
+        assert!(DownloadManager::verify_sha256(&actual, &ABC.to_uppercase()).is_ok());
+    }
+
+    #[test]
+    fn verify_sha256_rejects_different_content() {
+        let tampered = hex::encode(Sha256::digest(b"abd"));
+        let err = DownloadManager::verify_sha256(&tampered, ABC).unwrap_err();
+        assert!(err.to_string().contains("Checksum mismatch"), "{err}");
     }
 }

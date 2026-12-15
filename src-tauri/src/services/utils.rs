@@ -56,6 +56,44 @@ pub fn kill_process(pid: u32) {
     }
 }
 
+/// True if `pid` is a live process whose executable name contains one of `names`
+/// (case-insensitive). PID files outlive reboots, so a stale PID may now belong to an
+/// unrelated process that must not be signalled.
+pub fn is_our_process(pid: u32, names: &[&str]) -> bool {
+    #[cfg(unix)]
+    let name = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    #[cfg(not(unix))]
+    let name = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {}", pid), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()
+        .and_then(|o| tasklist_image_name(&String::from_utf8_lossy(&o.stdout), pid));
+    match name {
+        Some(name) if !name.is_empty() => process_name_matches(&name, names),
+        _ => false,
+    }
+}
+
+fn process_name_matches(name: &str, names: &[&str]) -> bool {
+    let name = name.to_ascii_lowercase();
+    names.iter().any(|n| name.contains(&n.to_ascii_lowercase()))
+}
+
+/// Image name (first CSV column) of the `tasklist /FO CSV /NH` row for `pid`.
+#[cfg(any(not(unix), test))]
+fn tasklist_image_name(output: &str, pid: u32) -> Option<String> {
+    let pid = pid.to_string();
+    output.lines().find_map(|line| {
+        let mut cols = line.split(',').map(|c| c.trim().trim_matches('"'));
+        let image = cols.next()?;
+        (cols.next()? == pid).then(|| image.to_string())
+    })
+}
+
 /// Like `is_process_alive`, but treats zombies (exited, not yet reaped) as gone.
 /// Used when waiting for a process we may have spawned ourselves to exit.
 pub fn is_process_running(pid: u32) -> bool {
@@ -174,18 +212,36 @@ pub fn ensure_still_running(
     }
 }
 
+/// The brew executable (macOS only). Apps started from Finder/Dock get launchd's PATH,
+/// which has neither Homebrew location, so look in both before relying on PATH.
+#[cfg(target_os = "macos")]
+pub fn brew_path() -> PathBuf {
+    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("brew"))
+}
+
 /// Get the Homebrew prefix path (macOS only). Cached after first call.
 #[cfg(target_os = "macos")]
 pub fn get_brew_prefix() -> PathBuf {
     static BREW_PREFIX: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BREW_PREFIX
         .get_or_init(|| {
-            let output = Command::new("brew")
+            let brew = brew_path();
+            Command::new(&brew)
                 .arg("--prefix")
                 .output()
+                .ok()
+                .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .unwrap_or_else(|_| "/opt/homebrew".to_string());
-            PathBuf::from(output)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                // `<prefix>/bin/brew` → `<prefix>` (Intel Macs: /usr/local)
+                .or_else(|| brew.parent()?.parent().map(Path::to_path_buf))
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from("/opt/homebrew"))
         })
         .clone()
 }
@@ -195,38 +251,33 @@ pub fn to_forward_slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// After extracting an archive that creates a subdirectory
-/// (e.g. nginx-1.28.2/), move all contents up to base_dir.
-pub fn flatten_extracted_dir(base_dir: &Path, prefix: &str) -> Result<(), AppError> {
-    let mut extracted_dir = None;
-    for entry in std::fs::read_dir(base_dir)? {
+/// After extracting an archive that creates the subdirectory `dir_name`
+/// (e.g. nginx-1.28.2/), move all contents up to base_dir. Exact name only: base_dir may be
+/// a user's document root holding unrelated directories with a similar name.
+pub fn flatten_extracted_dir(base_dir: &Path, dir_name: &str) -> Result<(), AppError> {
+    let sub_dir = base_dir.join(dir_name);
+    if !sub_dir.is_dir() {
+        // Reporting success here would leave the files nested one level down.
+        return Err(AppError::Download(format!(
+            "Archive did not contain the expected '{}' directory",
+            dir_name
+        )));
+    }
+    for entry in std::fs::read_dir(&sub_dir)? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with(prefix) {
-                extracted_dir = Some(entry.path());
-                break;
-            }
+        let dest = base_dir.join(entry.file_name());
+        if !dest.exists() {
+            std::fs::rename(entry.path(), &dest)?;
         }
     }
-
-    if let Some(sub_dir) = extracted_dir {
-        for entry in std::fs::read_dir(&sub_dir)? {
-            let entry = entry?;
-            let dest = base_dir.join(entry.file_name());
-            if !dest.exists() {
-                std::fs::rename(entry.path(), &dest)?;
-            }
-        }
-        let _ = std::fs::remove_dir_all(&sub_dir);
-    }
+    let _ = std::fs::remove_dir_all(&sub_dir);
     Ok(())
 }
 
 /// Check that Homebrew is installed (macOS only).
 #[cfg(target_os = "macos")]
 pub fn ensure_homebrew() -> Result<(), AppError> {
-    let brew_check = Command::new("brew").arg("--version").output();
+    let brew_check = Command::new(brew_path()).arg("--version").output();
     if brew_check.is_err() || !brew_check.unwrap().status.success() {
         return Err(AppError::Service(
             "Homebrew is not installed. Please install Homebrew first: https://brew.sh".to_string(),
@@ -277,5 +328,112 @@ pub fn validate_domain(domain: &str) -> Result<(), AppError> {
         Ok(())
     } else {
         Err(AppError::Config(format!("Invalid domain name: '{}'", domain)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lokcaldev-test-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validate_domain_accepts_and_rejects() {
+        assert!(validate_domain("my-site.test").is_ok());
+        assert!(validate_domain(&format!("{}.test", "a".repeat(63))).is_ok());
+        for bad in ["a..b", "-a.test", "a.test.", "", "a.test'; rm -rf /"] {
+            assert!(validate_domain(bad).is_err(), "accepted {:?}", bad);
+        }
+        assert!(validate_domain(&format!("{}.test", "a".repeat(64))).is_err());
+    }
+
+    #[test]
+    fn php_version_to_port_maps_known_versions() {
+        assert_eq!(php_version_to_port("8.1"), 9081);
+        assert_eq!(php_version_to_port("8.4"), 9084);
+    }
+
+    #[test]
+    fn to_forward_slash_converts_backslashes() {
+        assert_eq!(to_forward_slash(Path::new(r"C:\Users\a\b")), "C:/Users/a/b");
+    }
+
+    #[test]
+    fn flatten_extracted_dir_moves_only_the_exact_dir() {
+        let base = temp_dir("flatten");
+        std::fs::create_dir_all(base.join("nginx-1.2")).unwrap();
+        std::fs::write(base.join("nginx-1.2").join("a"), "a").unwrap();
+        std::fs::write(base.join("nginx-1.2").join("b"), "b").unwrap();
+        std::fs::create_dir_all(base.join("nginx-1.2-old")).unwrap();
+        std::fs::write(base.join("nginx-1.2-old").join("keep"), "keep").unwrap();
+
+        flatten_extracted_dir(&base, "nginx-1.2").unwrap();
+
+        assert_eq!(std::fs::read_to_string(base.join("a")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(base.join("b")).unwrap(), "b");
+        assert!(!base.join("nginx-1.2").exists());
+        assert_eq!(std::fs::read_to_string(base.join("nginx-1.2-old").join("keep")).unwrap(), "keep");
+        assert!(!base.join("keep").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn flatten_extracted_dir_without_match_fails_and_changes_nothing() {
+        let base = temp_dir("flatten-none");
+        std::fs::create_dir_all(base.join("wordpress-old")).unwrap();
+        std::fs::write(base.join("wordpress-old").join("keep"), "keep").unwrap();
+
+        let err = flatten_extracted_dir(&base, "wordpress").unwrap_err();
+
+        assert!(err.to_string().contains("'wordpress'"), "{err}");
+        assert!(base.join("wordpress-old").join("keep").exists());
+        assert!(!base.join("keep").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn read_pid_file_cases() {
+        let dir = temp_dir("pidfile");
+        let pid_path = dir.join("x.pid");
+        assert_eq!(read_pid_file(&pid_path), (false, None));
+
+        std::fs::write(&pid_path, "abc").unwrap();
+        assert_eq!(read_pid_file(&pid_path), (false, None));
+
+        let own = std::process::id();
+        std::fs::write(&pid_path, own.to_string()).unwrap();
+        assert_eq!(read_pid_file(&pid_path), (true, Some(own)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn process_name_matches_case_insensitive_substring() {
+        assert!(process_name_matches("/opt/homebrew/opt/php@8.3/sbin/php-fpm", &["php-fpm", "php-cgi"]));
+        assert!(process_name_matches("php-cgi.exe", &["php-fpm", "php-cgi"]));
+        assert!(process_name_matches("MYSQLD.EXE", &["mariadbd", "mysqld"]));
+        assert!(!process_name_matches("/usr/bin/vim", &["php-fpm", "php-cgi"]));
+        assert!(!process_name_matches("bash", &["mariadbd", "mysqld"]));
+    }
+
+    #[test]
+    fn tasklist_image_name_reads_first_column_of_matching_pid() {
+        let out = "\"php-cgi.exe\",\"4242\",\"Console\",\"1\",\"12,345 K\"\r\n";
+        assert_eq!(tasklist_image_name(out, 4242), Some("php-cgi.exe".to_string()));
+        assert_eq!(tasklist_image_name(out, 42), None);
+        let none = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert_eq!(tasklist_image_name(none, 4242), None);
+    }
+
+    #[test]
+    fn is_our_process_checks_the_name_of_a_live_pid() {
+        // The unit-test binary is `app_lib-<hash>`: alive, but neither php-fpm nor mysqld.
+        let own = std::process::id();
+        assert!(is_our_process(own, &["app_lib"]));
+        assert!(!is_our_process(own, &["php-fpm", "mysqld"]));
     }
 }

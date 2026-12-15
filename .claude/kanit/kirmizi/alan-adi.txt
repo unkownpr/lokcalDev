@@ -1,0 +1,39 @@
+komut: cd src-tauri && cargo test --locked --lib utils::tests
+dosya: src-tauri/src/services/utils.rs
+bul: "&& !label.starts_with('-')"
+degistir: "&& label.starts_with('-')"
+hash: ed1dbad1697969db
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: 4a934372d3a8ffda
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.10s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 9 tests
+test services::utils::tests::php_version_to_port_maps_known_versions ... ok
+test services::utils::tests::process_name_matches_case_insensitive_substring ... ok
+test services::utils::tests::tasklist_image_name_reads_first_column_of_matching_pid ... ok
+test services::utils::tests::flatten_extracted_dir_moves_only_the_exact_dir ... ok
+test services::utils::tests::to_forward_slash_converts_backslashes ... ok
+test services::utils::tests::validate_domain_accepts_and_rejects ... FAILED
+test services::utils::tests::flatten_extracted_dir_without_match_fails_and_changes_nothing ... ok
+test services::utils::tests::read_pid_file_cases ... ok
+test services::utils::tests::is_our_process_checks_the_name_of_a_live_pid ... ok
+
+failures:
+
+---- services::utils::tests::validate_domain_accepts_and_rejects stdout ----
+
+thread 'services::utils::tests::validate_domain_accepts_and_rejects' (1340) panicked at src/services/utils.rs:347:9:
+assertion failed: validate_domain("my-site.test").is_ok()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    services::utils::tests::validate_domain_accepts_and_rejects
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `--lib`

@@ -313,8 +313,12 @@ export async function aiFetchModels(apiKey: string): Promise<AiModel[]> {
   return invoke<AiModel[]>("ai_fetch_models", { apiKey })
 }
 
-export async function aiChat(messages: AiMessage[]): Promise<void> {
-  return invoke<void>("ai_chat", { messages })
+export async function aiChat(messages: AiMessage[], requestId: number): Promise<void> {
+  return invoke<void>("ai_chat", { messages, requestId })
+}
+
+export async function aiCancel(requestId: number): Promise<void> {
+  return invoke<void>("ai_cancel", { requestId })
 }
 
 export async function aiExecuteTool(toolName: string, toolArguments: string): Promise<string> {

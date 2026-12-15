@@ -15,7 +15,7 @@ interface DatabaseStore {
   stop: () => Promise<void>
   restart: () => Promise<void>
   fetchDatabases: () => Promise<void>
-  createDatabase: (name: string) => Promise<void>
+  createDatabase: (name: string) => Promise<boolean>
   dropDatabase: (name: string) => Promise<void>
 }
 
@@ -112,10 +112,12 @@ export const useDatabaseStore = create<DatabaseStore>((set, get) => ({
       await tauri.databaseCreate(name)
       await get().fetchDatabases()
       toast.success(`Database "${name}" created`)
+      return true
     } catch (err) {
       const msg = String(err)
       set({ error: msg })
       toast.error("Failed to create database", { description: msg })
+      return false
     }
   },
 

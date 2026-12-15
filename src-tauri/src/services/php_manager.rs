@@ -9,6 +9,16 @@ use tauri::{AppHandle, Emitter};
 
 const PHP_VERSIONS: &[&str] = &["8.1", "8.2", "8.3", "8.4"];
 
+/// php.ini directives that load code or run commands; not settable from the UI.
+const INI_DENYLIST: &[&str] = &[
+    "extension",
+    "zend_extension",
+    "extension_dir",
+    "auto_prepend_file",
+    "auto_append_file",
+    "sendmail_path",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhpVersion {
     pub version: String,
@@ -126,25 +136,23 @@ impl PhpManager {
         paths::get_logs_dir().join(format!("php-fpm-{}.log", version))
     }
 
-    // --- Download URLs (Windows only) ---
+    // --- Downloads (Windows only) ---
 
+    /// Zip file name on windows.php.net and its SHA-256 (from releases.json).
+    /// Bump the patch version and the hash together.
     #[cfg(target_os = "windows")]
-    fn get_download_url(version: &str) -> String {
-        let full_version = match version {
-            "8.1" => "8.1.31",
-            "8.2" => "8.2.28",
-            "8.3" => "8.3.16",
-            "8.4" => "8.4.4",
-            _ => "8.3.16",
-        };
-        format!(
-            "https://windows.php.net/downloads/releases/php-{}-nts-Win32-vs17-x64.zip",
-            full_version
-        )
+    fn get_download(version: &str) -> (&'static str, &'static str) {
+        match version {
+            "8.1" => ("php-8.1.34-nts-Win32-vs16-x64.zip", "9cfe246cb144076c16f5913a3ef88a474c3dd7e60f0f0c8bb95faf68674016cc"),
+            "8.2" => ("php-8.2.36-nts-Win32-vs16-x64.zip", "0b541b7e9db3c55b9324f3f1f30f084a340657d1b57ca4f7a3acaca6b2e8a799"),
+            "8.4" => ("php-8.4.28-nts-Win32-vs17-x64.zip", "c1f9280588b7b6ad7b518969022f0b0175f106fab9d0639ad0e4ce7cd47ac1ed"),
+            _ => ("php-8.3.37-nts-Win32-vs16-x64.zip", "38808a798485e1c0938dfcce7e942131415fc6c7834f83a5a85a4c4edb5539d6"),
+        }
     }
 
     // --- emit helper ---
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn emit_progress(app: &AppHandle, id: &str, status: &str, message: &str) {
         let _ = app.emit(
             "download-progress",
@@ -216,7 +224,7 @@ impl PhpManager {
         // Tap shivammathur/php
         Self::emit_progress(app, &dl_id, "extracting", "Tapping shivammathur/php...");
         let tap = utils::run_blocking(|| {
-            Command::new("brew")
+            Command::new(utils::brew_path())
                 .args(["tap", "shivammathur/php"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -238,7 +246,7 @@ impl PhpManager {
         Self::emit_progress(app, &dl_id, "extracting", &format!("Installing PHP {} via Homebrew...", version));
         let formula = format!("shivammathur/php/php@{}", version);
         let install = utils::run_blocking(move || {
-            Command::new("brew")
+            Command::new(utils::brew_path())
                 .args(["install", &formula])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -296,11 +304,30 @@ impl PhpManager {
             )));
         }
 
-        let url = Self::get_download_url(version);
+        let (file, sha256) = Self::get_download(version);
         let archive_path = paths::get_php_dir().join(format!("php-{}.zip", version));
+        let dl_id = format!("php-{}", version);
+        let base = "https://windows.php.net/downloads/releases";
 
-        DownloadManager::download_file(app, &format!("php-{}", version), &url, &archive_path).await?;
-        DownloadManager::extract_zip(app, &format!("php-{}", version), &archive_path, &version_dir).await?;
+        // php.net moves a release to archives/ as soon as a newer patch ships
+        // (the old hard-coded URLs all ended up 404). Same file, same hash.
+        let mut result = DownloadManager::download_file(app, &dl_id, &format!("{}/{}", base, file), &archive_path, Some(sha256))
+            .await
+            .map(|_| ());
+        if result.is_err() {
+            result = DownloadManager::download_file(app, &dl_id, &format!("{}/archives/{}", base, file), &archive_path, Some(sha256))
+                .await
+                .map(|_| ());
+        }
+        if result.is_ok() {
+            result = DownloadManager::extract_zip(app, &format!("php-{}", version), &archive_path, &version_dir).await;
+        }
+        if let Err(e) = result {
+            // A leftover version_dir would make every retry report "already installed"
+            let _ = std::fs::remove_dir_all(&version_dir);
+            let _ = std::fs::remove_file(&archive_path);
+            return Err(e);
+        }
 
         let _ = std::fs::remove_file(&archive_path);
         Self::ensure_php_ini_default(version)?;
@@ -329,7 +356,7 @@ impl PhpManager {
         Self::validate_version(version)?;
         let _ = Self::stop_fpm(version);
         let formula = format!("shivammathur/php/php@{}", version);
-        let output = Command::new("brew")
+        let output = Command::new(utils::brew_path())
             .args(["uninstall", &formula])
             .output()
             .map_err(|e| AppError::Process(format!("brew uninstall failed: {}", e)))?;
@@ -451,7 +478,12 @@ impl PhpManager {
         if pid_path.exists() {
             if let Ok(pid_str) = std::fs::read_to_string(&pid_path) {
                 if let Ok(pid) = pid_str.trim().parse::<u32>() {
-                    utils::stop_process(pid, std::time::Duration::from_secs(10));
+                    // A stale PID (e.g. after a reboot) may now belong to an unrelated process
+                    if utils::is_our_process(pid, &["php-fpm", "php-cgi"]) {
+                        utils::stop_process(pid, std::time::Duration::from_secs(10));
+                    } else {
+                        log::info!("PHP-FPM {} PID {} is stale, not signalling it", version, pid);
+                    }
                 }
             }
             let _ = std::fs::remove_file(&pid_path);
@@ -462,6 +494,7 @@ impl PhpManager {
 
     // --- FPM config: LokcalDev's own config in data dir ---
 
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     fn ensure_fpm_pool_config(version: &str) -> Result<(), AppError> {
         let config_dir = paths::get_data_dir().join("config");
         std::fs::create_dir_all(&config_dir)?;
@@ -504,7 +537,7 @@ impl PhpManager {
             std::fs::create_dir_all(parent)?;
         }
         if !ini_path.exists() {
-            let content = concat!(
+            let mut content = concat!(
                 "[PHP]\n",
                 "engine = On\n",
                 "short_open_tag = Off\n",
@@ -521,7 +554,17 @@ impl PhpManager {
                 "upload_max_filesize = 64M\n",
                 "max_file_uploads = 20\n",
                 "date.timezone = UTC\n",
-            );
+            )
+            .to_string();
+            if cfg!(target_os = "windows") {
+                // The Windows zip ships no php.ini, so without these no extension loads.
+                // Absolute: a relative extension_dir resolves against php-cgi's working dir.
+                let ext_dir = ini_path.parent().map(|p| p.join("ext")).unwrap_or_default();
+                content.push_str(&format!("extension_dir = \"{}\"\n", utils::to_forward_slash(&ext_dir)));
+                for ext in ["mysqli", "pdo_mysql", "mbstring", "openssl", "curl", "fileinfo"] {
+                    content.push_str(&format!("extension={}\n", ext));
+                }
+            }
             std::fs::write(&ini_path, content)?;
         }
         Ok(())
@@ -563,14 +606,7 @@ impl PhpManager {
 
     pub fn set_ini_directive(version: &str, key: &str, value: &str) -> Result<(), AppError> {
         Self::validate_version(version)?;
-        // A newline would let the caller inject arbitrary extra directives
-        if key.trim().is_empty()
-            || key.contains('=')
-            || key.contains(['\n', '\r'])
-            || value.contains(['\n', '\r'])
-        {
-            return Err(AppError::Config("Invalid php.ini directive".to_string()));
-        }
+        Self::validate_ini_directive(key, value)?;
         let ini_path = Self::get_php_ini_path(version);
         if !ini_path.exists() {
             return Err(AppError::NotFound(format!(
@@ -580,6 +616,22 @@ impl PhpManager {
         }
 
         let content = std::fs::read_to_string(&ini_path)?;
+        std::fs::write(&ini_path, Self::set_directive_in(&content, key, value))?;
+        Ok(())
+    }
+
+    fn validate_ini_directive(key: &str, value: &str) -> Result<(), AppError> {
+        // A newline in the value would let the caller inject arbitrary extra directives
+        let key_ok = !key.is_empty()
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+            && !INI_DENYLIST.iter().any(|d| d.eq_ignore_ascii_case(key));
+        if !key_ok || value.contains(['\n', '\r']) {
+            return Err(AppError::Config("Invalid php.ini directive".to_string()));
+        }
+        Ok(())
+    }
+
+    fn set_directive_in(content: &str, key: &str, value: &str) -> String {
         let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         let mut found = false;
 
@@ -601,8 +653,7 @@ impl PhpManager {
             lines.push(format!("{} = {}", key, value));
         }
 
-        std::fs::write(&ini_path, lines.join("\n") + "\n")?;
-        Ok(())
+        lines.join("\n") + "\n"
     }
 
     // --- Extensions ---
@@ -656,9 +707,7 @@ impl PhpManager {
         enable: bool,
     ) -> Result<(), AppError> {
         Self::validate_version(version)?;
-        if extension.is_empty() || extension.contains(['\n', '\r']) {
-            return Err(AppError::Config("Invalid extension name".to_string()));
-        }
+        Self::validate_extension_name(extension)?;
         let ini_path = Self::get_php_ini_path(version);
         if !ini_path.exists() {
             return Err(AppError::NotFound(format!(
@@ -668,6 +717,21 @@ impl PhpManager {
         }
 
         let content = std::fs::read_to_string(&ini_path)?;
+        std::fs::write(&ini_path, Self::toggle_extension_in(&content, extension, enable))?;
+        Ok(())
+    }
+
+    /// Only bare extension names: a path would load an arbitrary shared library.
+    fn validate_extension_name(extension: &str) -> Result<(), AppError> {
+        if extension.is_empty()
+            || !extension.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(AppError::Config("Invalid extension name".to_string()));
+        }
+        Ok(())
+    }
+
+    fn toggle_extension_in(content: &str, extension: &str, enable: bool) -> String {
         let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         let ext_line = format!("extension={}", extension);
         let disabled_line = format!(";extension={}", extension);
@@ -694,7 +758,55 @@ impl PhpManager {
             }
         }
 
-        std::fs::write(&ini_path, lines.join("\n") + "\n")?;
-        Ok(())
+        lines.join("\n") + "\n"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_version_accepts_only_supported() {
+        assert!(PhpManager::validate_version("8.3").is_ok());
+        for bad in ["8.3 ", "../8.3", "8.5", ""] {
+            assert!(PhpManager::validate_version(bad).is_err(), "accepted {:?}", bad);
+        }
+    }
+
+    #[test]
+    fn set_directive_replaces_existing_key() {
+        let ini = "[PHP]\n;memory_limit = 1M\nmemory_limit = 128M\nupload_max_filesize = 2M\n";
+        assert_eq!(
+            PhpManager::set_directive_in(ini, "memory_limit", "256M"),
+            "[PHP]\n;memory_limit = 1M\nmemory_limit = 256M\nupload_max_filesize = 2M\n"
+        );
+    }
+
+    #[test]
+    fn set_directive_appends_missing_key() {
+        assert_eq!(
+            PhpManager::set_directive_in("[PHP]\nengine = On\n", "date.timezone", "UTC"),
+            "[PHP]\nengine = On\ndate.timezone = UTC\n"
+        );
+    }
+
+    #[test]
+    fn toggle_extension_off_and_on() {
+        let off = PhpManager::toggle_extension_in("[PHP]\nextension=gd\n", "gd", false);
+        assert_eq!(off, "[PHP]\n;extension=gd\n");
+        assert_eq!(PhpManager::toggle_extension_in(&off, "gd", true), "[PHP]\nextension=gd\n");
+    }
+
+    #[test]
+    fn ini_inputs_that_load_code_are_rejected() {
+        assert!(PhpManager::validate_extension_name("/tmp/x.so").is_err());
+        assert!(PhpManager::validate_extension_name("pdo_mysql").is_ok());
+        assert!(PhpManager::validate_ini_directive("auto_prepend_file", "/tmp/x.php").is_err());
+        assert!(PhpManager::validate_ini_directive("Zend_Extension", "x").is_err());
+        assert!(PhpManager::validate_ini_directive("memory_limit\nauto_prepend_file", "x").is_err());
+        assert!(PhpManager::validate_ini_directive("memory_limit", "1G\nextension=x").is_err());
+        assert!(PhpManager::validate_ini_directive("date.timezone", "UTC").is_ok());
+        assert!(PhpManager::validate_ini_directive("disable_functions", "exec").is_ok());
     }
 }

@@ -55,8 +55,13 @@ pub struct UpdateSiteRequest {
 pub struct SiteManager;
 
 impl SiteManager {
-    fn get_site_file(id: &str) -> std::path::PathBuf {
-        paths::get_sites_dir().join(format!("{}.toml", id))
+    /// Every id-based entry point routes through here; ids are UUIDs, so anything else
+    /// (e.g. `../../x`) is treated as an unknown site instead of a path.
+    fn get_site_file(id: &str) -> Result<std::path::PathBuf, AppError> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(AppError::NotFound(format!("Site '{}' not found", id)));
+        }
+        Ok(paths::get_sites_dir().join(format!("{}.toml", id)))
     }
 
     pub fn list() -> Result<Vec<Site>, AppError> {
@@ -79,7 +84,7 @@ impl SiteManager {
     }
 
     pub fn get(id: &str) -> Result<Site, AppError> {
-        let path = Self::get_site_file(id);
+        let path = Self::get_site_file(id)?;
         if !path.exists() {
             return Err(AppError::NotFound(format!("Site '{}' not found", id)));
         }
@@ -105,6 +110,15 @@ impl SiteManager {
         if path.trim().is_empty() || !std::path::Path::new(path).is_absolute() {
             return Err(AppError::Config(
                 "Document root must be an absolute path".into(),
+            ));
+        }
+        // `/` or `C:\` would serve (and let templates write into) the whole disk
+        let has_dir = std::path::Path::new(path)
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(_)));
+        if !has_dir {
+            return Err(AppError::Config(
+                "Document root cannot be the filesystem root".into(),
             ));
         }
         if path.contains(['"', ';', '{', '}', '$', '\r', '\n']) {
@@ -206,7 +220,7 @@ impl SiteManager {
         // half-made site behind that would also block a retry with the same domain.
         let toml_str = toml::to_string_pretty(&site)
             .map_err(|e| AppError::Config(e.to_string()))?;
-        std::fs::write(Self::get_site_file(&id), &toml_str)?;
+        std::fs::write(Self::get_site_file(&id)?, &toml_str)?;
 
         // Add DNS entry for the domain (hosts file fallback when dnsmasq not configured)
         if let Err(e) = Self::ensure_dns_entry(&req.domain) {
@@ -257,7 +271,7 @@ impl SiteManager {
         // Save updated site
         let toml_str = toml::to_string_pretty(&site)
             .map_err(|e| AppError::Config(e.to_string()))?;
-        std::fs::write(Self::get_site_file(id), &toml_str)?;
+        std::fs::write(Self::get_site_file(id)?, &toml_str)?;
 
         // Remove old nginx config and DNS entry if domain changed, add DNS for the new one
         if old_domain != site.domain {
@@ -308,7 +322,7 @@ impl SiteManager {
         site.template_status = Some(status.to_string());
         let toml_str = toml::to_string_pretty(&site)
             .map_err(|e| AppError::Config(e.to_string()))?;
-        std::fs::write(Self::get_site_file(id), &toml_str)?;
+        std::fs::write(Self::get_site_file(id)?, &toml_str)?;
         log::info!("Updated template status for site {}: {}", id, status);
         Ok(())
     }
@@ -377,7 +391,7 @@ impl SiteManager {
         Self::remove_dns_entry(&site.domain);
 
         // Remove site file
-        let path = Self::get_site_file(id);
+        let path = Self::get_site_file(id)?;
         if path.exists() {
             std::fs::remove_file(&path)?;
         }
@@ -426,5 +440,64 @@ impl SiteManager {
         if let Err(e) = DnsManager::remove_entry(domain) {
             log::warn!("Failed to remove DNS entry for {}: {}", domain, e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn site(document_root: &str, template: Option<&str>) -> Site {
+        Site {
+            id: "id".into(),
+            name: "n".into(),
+            domain: "a.test".into(),
+            document_root: document_root.into(),
+            php_version: "8.3".into(),
+            ssl: false,
+            active: true,
+            created_at: String::new(),
+            template: template.map(String::from),
+            template_status: None,
+            dns_warning: None,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_document_root_accepts_absolute_dir() {
+        assert!(SiteManager::validate_document_root("/Users/a/site").is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validate_document_root_accepts_absolute_dir() {
+        assert!(SiteManager::validate_document_root(r"C:\Users\a\site").is_ok());
+        assert!(SiteManager::validate_document_root(r"C:\").is_err());
+    }
+
+    #[test]
+    fn validate_document_root_rejects_bad_paths() {
+        for bad in ["site", "", "/", "/a;b", "/a/$x"] {
+            assert!(SiteManager::validate_document_root(bad).is_err(), "accepted {:?}", bad);
+        }
+    }
+
+    #[test]
+    fn site_file_accepts_only_uuid_like_ids() {
+        assert!(SiteManager::get_site_file("../../x").is_err());
+        assert!(SiteManager::get_site_file("a/b").is_err());
+        assert!(SiteManager::get_site_file("").is_err());
+        let path = SiteManager::get_site_file("6f1c2a4e-8b3d-4c5e-9f00-1a2b3c4d5e6f").unwrap();
+        assert_eq!(path.file_name().unwrap(), "6f1c2a4e-8b3d-4c5e-9f00-1a2b3c4d5e6f.toml");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nginx_root_serves_public_for_laravel() {
+        assert_eq!(SiteManager::nginx_root(&site("/x", Some("laravel"))), "/x/public");
+        assert_eq!(SiteManager::nginx_root(&site("/x", None)), "/x");
+        assert_eq!(SiteManager::nginx_root(&site("/x", Some("wordpress"))), "/x");
     }
 }

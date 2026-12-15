@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 const PHPMYADMIN_VERSION: &str = "5.2.2";
+/// SHA-256 of phpMyAdmin-5.2.2-all-languages.zip (files.phpmyadmin.net `.sha256`); update with the version.
+const PHPMYADMIN_SHA256: &str = "6b99534f72ffb1d7275f50d23ca4141e1495c97d7cadb73a41d6dc580ed5ce29";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +79,7 @@ impl PhpMyAdminManager {
         let archive_path = pma_dir.join("phpmyadmin.zip");
 
         Self::emit_progress(app, "downloading", "Downloading phpMyAdmin...");
-        DownloadManager::download_file(app, "phpmyadmin", &url, &archive_path).await?;
+        DownloadManager::download_file(app, "phpmyadmin", &url, &archive_path, Some(PHPMYADMIN_SHA256)).await?;
 
         Self::emit_progress(app, "extracting", "Extracting phpMyAdmin...");
         DownloadManager::extract_zip(app, "phpmyadmin", &archive_path, &pma_dir).await?;
@@ -85,7 +87,7 @@ impl PhpMyAdminManager {
         let _ = std::fs::remove_file(&archive_path);
 
         // Flatten: zip creates phpMyAdmin-5.2.2-all-languages/ subdirectory
-        utils::flatten_extracted_dir(&pma_dir, "phpMyAdmin-")?;
+        utils::flatten_extracted_dir(&pma_dir, &format!("phpMyAdmin-{}-all-languages", PHPMYADMIN_VERSION))?;
 
         // Write config
         Self::create_config()?;

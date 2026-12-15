@@ -148,9 +148,8 @@ export function SslPage() {
               />
               <Button
                 size="sm"
-                onClick={() => {
-                  if (dnsDomain && dnsIp) {
-                    addDnsEntry(dnsDomain, dnsIp)
+                onClick={async () => {
+                  if (dnsDomain && dnsIp && (await addDnsEntry(dnsDomain, dnsIp))) {
                     setDnsDomain("")
                   }
                 }}
@@ -270,9 +269,8 @@ export function SslPage() {
               />
               <Button
                 size="sm"
-                onClick={() => {
-                  if (newDomain) {
-                    generateCertificate(newDomain)
+                onClick={async () => {
+                  if (newDomain && (await generateCertificate(newDomain))) {
                     setNewDomain("")
                   }
                 }}

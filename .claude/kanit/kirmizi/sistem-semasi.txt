@@ -1,0 +1,31 @@
+komut: cd src-tauri && cargo test --locked --lib mariadb_manager
+dosya: src-tauri/src/services/mariadb_manager.rs
+bul: ".any(|s| s.eq_ignore_ascii_case(name))"
+degistir: ".any(|s| !s.eq_ignore_ascii_case(name))"
+hash: a3b28da891971921
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: 66fccc90a736fe59
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.34s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 1 test
+test services::mariadb_manager::tests::validate_db_name_rejects_system_schemas ... FAILED
+
+failures:
+
+---- services::mariadb_manager::tests::validate_db_name_rejects_system_schemas stdout ----
+
+thread 'services::mariadb_manager::tests::validate_db_name_rejects_system_schemas' (4435) panicked at src/services/mariadb_manager.rs:556:9:
+assertion failed: MariaDbManager::validate_db_name("my_app").is_ok()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    services::mariadb_manager::tests::validate_db_name_rejects_system_schemas
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

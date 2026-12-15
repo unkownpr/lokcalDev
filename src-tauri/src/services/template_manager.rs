@@ -5,6 +5,11 @@ use crate::services::site_manager::SiteManager;
 use crate::services::utils;
 use tauri::{AppHandle, Emitter};
 
+/// Commit of laravel/laravel release v13.11.0; GitHub's archive extracts to `laravel-<commit>/`.
+const LARAVEL_COMMIT: &str = "06d016a364a37430eec9cbc52209adce3d7667ce";
+/// Commit of bcosca/fatfree release 3.9.3; extracts to `fatfree-<commit>/`.
+const FATFREE_COMMIT: &str = "1036a7dc6438f1d5905c21493afbf69a7c85dc4e";
+
 pub struct TemplateManager;
 
 impl TemplateManager {
@@ -69,8 +74,10 @@ impl TemplateManager {
         DownloadManager::download_file(
             app,
             &download_id,
+            // Not pinned on purpose: users expect the current WordPress, and it self-updates.
             "https://wordpress.org/latest.zip",
             &archive_path,
+            None,
         )
         .await?;
 
@@ -82,7 +89,7 @@ impl TemplateManager {
         let _ = std::fs::remove_file(&archive_path);
 
         // 4. Flatten wordpress/ subdirectory
-        utils::flatten_extracted_dir(&doc_root,"wordpress")?;
+        utils::flatten_extracted_dir(&doc_root, "wordpress")?;
 
         // 5. Auto-create MariaDB database (non-fatal)
         let db_name = Self::sanitize_db_name(&site.name);
@@ -103,6 +110,11 @@ impl TemplateManager {
         doc_root: &std::path::Path,
         db_name: &str,
     ) -> Result<(), AppError> {
+        let config_path = doc_root.join("wp-config.php");
+        if config_path.exists() {
+            log::info!("{} already exists, leaving it unchanged", config_path.display());
+            return Ok(());
+        }
         let salts = Self::generate_wp_salts();
         let config = format!(
             r#"<?php
@@ -129,7 +141,7 @@ require_once ABSPATH . 'wp-settings.php';
             salts = salts,
         );
 
-        std::fs::write(doc_root.join("wp-config.php"), config)?;
+        std::fs::write(&config_path, config)?;
         Ok(())
     }
 
@@ -194,8 +206,10 @@ require_once ABSPATH . 'wp-settings.php';
         DownloadManager::download_file(
             app,
             &download_id,
-            "https://github.com/laravel/laravel/archive/refs/heads/master.zip",
+            // Pinned to a release commit instead of whatever `master` holds.
+            &format!("https://github.com/laravel/laravel/archive/{}.zip", LARAVEL_COMMIT),
             &archive_path,
+            None,
         )
         .await?;
 
@@ -206,8 +220,8 @@ require_once ABSPATH . 'wp-settings.php';
         // 3. Delete archive
         let _ = std::fs::remove_file(&archive_path);
 
-        // 4. Flatten laravel-master/ subdirectory
-        utils::flatten_extracted_dir(&doc_root,"laravel-")?;
+        // 4. Flatten laravel-<commit>/ subdirectory
+        utils::flatten_extracted_dir(&doc_root, &format!("laravel-{}", LARAVEL_COMMIT))?;
 
         // 5. Ensure public/ directory exists
         let public_dir = doc_root.join("public");
@@ -238,8 +252,10 @@ require_once ABSPATH . 'wp-settings.php';
         DownloadManager::download_file(
             app,
             &download_id,
-            "https://github.com/bcosca/fatfree/archive/refs/heads/master.zip",
+            // Pinned to a release commit instead of whatever `master` holds.
+            &format!("https://github.com/bcosca/fatfree/archive/{}.zip", FATFREE_COMMIT),
             &archive_path,
+            None,
         )
         .await?;
 
@@ -250,8 +266,8 @@ require_once ABSPATH . 'wp-settings.php';
         // 3. Delete archive
         let _ = std::fs::remove_file(&archive_path);
 
-        // 4. Flatten fatfree-master/ subdirectory
-        utils::flatten_extracted_dir(&doc_root,"fatfree-")?;
+        // 4. Flatten fatfree-<commit>/ subdirectory
+        utils::flatten_extracted_dir(&doc_root, &format!("fatfree-{}", FATFREE_COMMIT))?;
 
         // 5. Create tmp/ directory (F3 uses it for cache, sessions, etc.)
         Self::emit_progress(app, site_id, "configuring", "Configuring Fat-Free Framework...");
@@ -281,4 +297,27 @@ $f3->run();
         Ok(())
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_db_name_cases() {
+        assert_eq!(TemplateManager::sanitize_db_name("My Blog!"), "wp_my_blog_");
+        assert_eq!(TemplateManager::sanitize_db_name("___"), "wordpress");
+        assert_eq!(TemplateManager::sanitize_db_name("a-b"), "wp_a_b");
+    }
+
+    #[test]
+    fn generate_wp_config_keeps_existing_file() {
+        let dir = std::env::temp_dir().join(format!("lokcaldev-test-{}-{}", std::process::id(), "wpconfig"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("wp-config.php"), "<?php // mine").unwrap();
+        TemplateManager::generate_wp_config(&dir, "wp_x").unwrap();
+        let kept = std::fs::read_to_string(dir.join("wp-config.php")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept, "<?php // mine");
+    }
 }

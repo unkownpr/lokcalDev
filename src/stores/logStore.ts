@@ -8,6 +8,7 @@ interface LogStore {
   lines: string[]
   selectedFile: string | null
   tailing: boolean
+  tailedFile: string | null
   error: string | null
   _unlisten: UnlistenFn | null
   fetchFiles: () => Promise<void>
@@ -18,11 +19,18 @@ interface LogStore {
   setSelectedFile: (path: string | null) => void
 }
 
+// Bumped on every start/stop so a start that finishes late can tell it was superseded.
+let tailSeq = 0
+
+// The backend tags log-line events with the bare file name, not the path.
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
+
 export const useLogStore = create<LogStore>((set, get) => ({
   files: [],
   lines: [],
   selectedFile: null,
   tailing: false,
+  tailedFile: null,
   error: null,
   _unlisten: null,
 
@@ -36,6 +44,8 @@ export const useLogStore = create<LogStore>((set, get) => ({
   },
 
   readFile: async (path: string) => {
+    // A running tail belongs to the file on screen: stop it when another one is opened
+    if (get().tailing && get().tailedFile !== path) await get().stopTailing()
     try {
       const lines = await tauri.logReadFile(path)
       set({ lines, selectedFile: path })
@@ -45,6 +55,7 @@ export const useLogStore = create<LogStore>((set, get) => ({
   },
 
   startTailing: async (path: string) => {
+    const seq = ++tailSeq
     try {
       // Clean up existing listener first
       const existing = get()._unlisten
@@ -55,19 +66,27 @@ export const useLogStore = create<LogStore>((set, get) => ({
 
       await tauri.logStartTailing(path)
 
+      const name = baseName(path)
       const unlisten = await listen<LogLine>("log-line", (event) => {
+        if (event.payload.file !== name) return
         set((state) => ({
           lines: [...state.lines, event.payload.line].slice(-1000),
         }))
       })
 
-      set({ tailing: true, _unlisten: unlisten })
+      // Another start/stop ran while we were awaiting: drop this listener
+      if (seq !== tailSeq) {
+        unlisten()
+        return
+      }
+      set({ tailing: true, tailedFile: path, _unlisten: unlisten })
     } catch (err) {
       set({ error: String(err) })
     }
   },
 
   stopTailing: async () => {
+    tailSeq++
     try {
       // Clean up listener
       const unlisten = get()._unlisten
@@ -76,7 +95,7 @@ export const useLogStore = create<LogStore>((set, get) => ({
       }
 
       await tauri.logStopTailing()
-      set({ tailing: false, _unlisten: null })
+      set({ tailing: false, tailedFile: null, _unlisten: null })
     } catch (err) {
       set({ error: String(err) })
     }

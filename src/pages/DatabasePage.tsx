@@ -82,7 +82,7 @@ export function DatabasePage() {
 
   const handleCreate = async () => {
     if (!newDbName) return
-    await createDatabase(newDbName)
+    if (!(await createDatabase(newDbName))) return
     setNewDbName("")
     setDialogOpen(false)
   }

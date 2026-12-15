@@ -94,11 +94,6 @@ export function Sidebar() {
             onClick={() => open("https://ssilistre.dev")}
             className="flex items-center gap-1.5 transition-opacity hover:opacity-80"
           >
-            <img
-              src="https://ssilistre.dev/public/images/ssilistre_face.png"
-              alt="ssilistre.dev"
-              className="h-5 w-5 rounded-full"
-            />
             <span className="text-[10px] text-muted-foreground">ssilistre.dev</span>
           </button>
           <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">

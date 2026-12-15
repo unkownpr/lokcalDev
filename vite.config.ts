@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import path from "path"
 import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
@@ -11,6 +12,9 @@ export default defineConfig(async () => ({
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
+  },
+  test: {
+    include: ["tests/**/*.test.ts"],
   },
   clearScreen: false,
   server: {

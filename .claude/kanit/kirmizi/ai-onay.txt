@@ -1,0 +1,103 @@
+komut: pnpm test tests/aiStore.test.ts
+dosya: src/stores/aiStore.ts
+bul: "if (toolCalls.some((tc) => !READ_ONLY_TOOLS.has(tc.function.name))) {"
+degistir: "if (toolCalls.some((tc) => READ_ONLY_TOOLS.has(tc.function.name))) {"
+hash: a699c1995513b279
+temiz_cikis: 0
+kirmizi_cikis: 1
+ozet: 9e3f87f732a247a0
+---
+
+> lokcaldev@0.1.7 test /app
+> vitest run tests/aiStore.test.ts
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/app[39m
+
+ [31m❯[39m tests/aiStore.test.ts [2m([22m[2m12 tests[22m[2m | [22m[31m4 failed[39m[2m)[22m[33m 3052[2mms[22m[39m
+   [31m❯[39m aiStore tool approval [2m(6)[22m
+[31m     [31m×[31m runs a read-only round without approval[39m[33m 1023[2mms[22m[39m
+     [32m✓[39m parks a round with delete_site until approved[32m 3[2mms[22m[39m
+[31m     [31m×[31m treats an unknown tool name as state-changing[39m[32m 2[2mms[22m[39m
+[31m     [31m×[31m deny answers every call and executes nothing[39m[33m 1006[2mms[22m[39m
+     [32m✓[39m clearing the chat drops a pending approval[32m 1[2mms[22m[39m
+     [32m✓[39m round limit answers each call with an error[32m 1[2mms[22m[39m
+   [31m❯[39m aiStore streaming [2m(6)[22m
+     [32m✓[39m joins content chunks into one assistant message[32m 1[2mms[22m[39m
+     [32m✓[39m does not resend an empty assistant message after a stream error[32m 1[2mms[22m[39m
+     [32m✓[39m stop unsubscribes, ends streaming and drops the placeholder[32m 2[2mms[22m[39m
+     [32m✓[39m stop cancels exactly the running request[32m 1[2mms[22m[39m
+     [32m✓[39m ignores chunks that belong to another request[32m 1[2mms[22m[39m
+[31m     [31m×[31m stop during an approved round skips the calls not started yet[39m[33m 1005[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 4 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/aiStore.test.ts[2m > [22maiStore tool approval[2m > [22mruns a read-only round without approval
+[31m[1mAssertionError[22m: expected false to be true // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+[36m [2m❯[22m tests/aiStore.test.ts:[2m50:103[22m[39m
+    [90m 48|[39m     [34memit[39m({ chunkType[33m:[39m [32m"done"[39m })
+    [90m 49|[39m     [35mawait[39m vi[33m.[39m[34mwaitFor[39m(() [33m=>[39m
+    [90m 50|[39m       expect(useAiStore.getState().messages.some((m) => m.role === "to…
+    [90m   |[39m                                                                                                       [31m^[39m
+    [90m 51|[39m     )
+    [90m 52|[39m     expect(vi.mocked(tauri.aiExecuteTool).mock.calls).toEqual([["list_…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/aiStore.test.ts[2m > [22maiStore tool approval[2m > [22mtreats an unknown tool name as state-changing
+[31m[1mAssertionError[22m: expected undefined to be 'format_disk' // Object.is equality[39m
+
+[32m- Expected:[39m
+"format_disk"
+
+[31m+ Received:[39m
+undefined
+
+[36m [2m❯[22m tests/aiStore.test.ts:[2m73:79[22m[39m
+    [90m 71|[39m   [34mit[39m([32m"treats an unknown tool name as state-changing"[39m[33m,[39m [35masync[39m () [33m=>[39m {
+    [90m 72|[39m     await useAiStore.getState().executeToolCalls([call("1", "format_di…
+    [90m 73|[39m     expect(useAiStore.getState().pendingApproval?.toolCalls[0].functio…
+    [90m   |[39m                                                                               [31m^[39m
+    [90m 74|[39m     [34mexpect[39m(vi[33m.[39m[34mmocked[39m(tauri[33m.[39maiExecuteTool)[33m.[39mmock[33m.[39mcalls)[33m.[39m[34mtoEqual[39m([])
+    [90m 75|[39m   })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/aiStore.test.ts[2m > [22maiStore tool approval[2m > [22mdeny answers every call and executes nothing
+[31m[1mAssertionError[22m: expected null not to be null[39m
+[36m [2m❯[22m tests/aiStore.test.ts:[2m81:78[22m[39m
+    [90m 79|[39m     emit({ chunkType: "tool_calls", toolCalls: [call("1", "stop_servic…
+    [90m 80|[39m     [34memit[39m({ chunkType[33m:[39m [32m"done"[39m })
+    [90m 81|[39m     await vi.waitFor(() => expect(useAiStore.getState().pendingApprova…
+    [90m   |[39m                                                                              [31m^[39m
+    [90m 82|[39m
+    [90m 83|[39m     [35mawait[39m useAiStore[33m.[39m[34mgetState[39m()[33m.[39m[34mdenyToolCalls[39m()
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/aiStore.test.ts[2m > [22maiStore streaming[2m > [22mstop during an approved round skips the calls not started yet
+[31m[1mAssertionError[22m: expected null not to be null[39m
+[36m [2m❯[22m tests/aiStore.test.ts:[2m170:78[22m[39m
+    [90m168|[39m     emit({ chunkType: "tool_calls", toolCalls: [call("1", "create_site…
+    [90m169|[39m     [34memit[39m({ chunkType[33m:[39m [32m"done"[39m })
+    [90m170|[39m     await vi.waitFor(() => expect(useAiStore.getState().pendingApprova…
+    [90m   |[39m                                                                              [31m^[39m
+    [90m171|[39m
+    [90m172|[39m     [90m// The user presses Stop while the first tool is still running.[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m4 failed[39m[22m[2m | [22m[1m[32m8 passed[39m[22m[90m (12)[39m
+[2m   Start at [22m 09:36:22
+[2m   Duration [22m 3.58s[2m (tests 92%, transform 5%, import 3%, worker 1%)[22m
+
+ ELIFECYCLE  Test failed. See above for more details.

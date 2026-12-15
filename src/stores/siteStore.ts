@@ -10,7 +10,7 @@ interface SiteStore {
   error: string | null
   fetchSites: () => Promise<void>
   fetchNginxInfo: () => Promise<void>
-  createSite: (name: string, domain: string, documentRoot: string, phpVersion: string, ssl: boolean, template?: string) => Promise<void>
+  createSite: (name: string, domain: string, documentRoot: string, phpVersion: string, ssl: boolean, template?: string) => Promise<boolean>
   setupTemplate: (siteId: string, template: string) => Promise<void>
   updateSite: (id: string, data: Partial<Site>) => Promise<void>
   deleteSite: (id: string) => Promise<void>
@@ -54,7 +54,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
       const msg = String(err)
       set({ error: msg })
       toast.error("Failed to create site", { description: msg })
-      return
+      return false
     }
 
     // Generate SSL certificate if enabled
@@ -67,7 +67,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
         sslActive = false
         try {
           await tauri.siteUpdate(site.id, undefined, undefined, undefined, undefined, false, undefined)
-        } catch {}
+        } catch { /* best effort */ }
         toast.warning("SSL certificate could not be generated", {
           description: "Site created without SSL. Install mkcert + Root CA from SSL page first.",
         })
@@ -77,7 +77,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
     // Reload nginx to pick up new config
     try {
       await tauri.nginxReload()
-    } catch {}
+    } catch { /* best effort */ }
 
     await get().fetchSites()
 
@@ -95,6 +95,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
     if (template && site) {
       get().setupTemplate(site.id, template)
     }
+    return true
   },
 
   setupTemplate: async (siteId, template) => {
@@ -146,7 +147,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
     // Reload nginx
     try {
       await tauri.nginxReload()
-    } catch {}
+    } catch { /* best effort */ }
 
     await get().fetchSites()
     if (sslFailed) {
@@ -172,7 +173,7 @@ export const useSiteStore = create<SiteStore>((set, get) => ({
     // Reload nginx
     try {
       await tauri.nginxReload()
-    } catch {}
+    } catch { /* best effort */ }
 
     await get().fetchSites()
     toast.success("Site deleted")

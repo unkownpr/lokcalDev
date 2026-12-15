@@ -1,0 +1,10 @@
+id	ozellik	kapsar	komut	hash	zaman	commit
+indirme-sha256	SHA-256 özeti eşleşmeyen indirme reddedilir	src-tauri/src/services/download_manager.rs	cd src-tauri && cargo test --locked --lib download_manager	f36c36b169ac20ae	2026-12-15T09:26	a33aa91
+alan-adi	Tire ile başlayan etiket içeren alan adı reddedilir, geçerli alan adı kabul edilir	src-tauri/src/services/utils.rs	cd src-tauri && cargo test --locked --lib utils::tests	ed1dbad1697969db	2026-12-15T09:27	a33aa91
+log-yolu	Log dizini dışına çözülen yol reddedilir	src-tauri/src/commands/log_commands.rs	cd src-tauri && cargo test --locked --lib log_commands	5fcd6e14972065d4	2026-12-15T09:27	a33aa91
+anahtar-diskte-yok	API anahtarı settings.toml içeriğine yazılmaz	src-tauri/src/config/app_config.rs	cd src-tauri && cargo test --locked --lib app_config	a4a29a974fd9914d	2026-12-15T09:27	a33aa91
+site-kimligi	Harf, rakam ve tire dışında karakter içeren site kimliği reddedilir	src-tauri/src/services/site_manager.rs	cd src-tauri && cargo test --locked --lib site_manager	398c228a5d5aa985	2026-12-15T09:28	a33aa91
+php-eklenti-adi	Yol içeren PHP eklenti adı reddedilir	src-tauri/src/services/php_manager.rs	cd src-tauri && cargo test --locked --lib php_manager	d476c1c87fabc0fc	2026-12-15T09:28	a33aa91
+sistem-semasi	Sistem veritabanı adları reddedilir, kullanıcı veritabanı adı kabul edilir	src-tauri/src/services/mariadb_manager.rs	cd src-tauri && cargo test --locked --lib mariadb_manager	a3b28da891971921	2026-12-15T09:28	a33aa91
+nginx-loopback	Site sunucu bloğu yalnız 127.0.0.1 dinler	src-tauri/src/services/nginx_config.rs	cd src-tauri && cargo test --locked --lib nginx_config	4486507df1db8e4b	2026-12-15T09:28	a33aa91
+ai-onay	Durum değiştiren AI aracı kullanıcı onayı olmadan çalışmaz	src/stores/aiStore.ts,tests/aiStore.test.ts	pnpm test tests/aiStore.test.ts	a699c1995513b279	2026-12-15T09:36	f3b32f9

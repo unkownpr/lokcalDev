@@ -4,7 +4,9 @@ use crate::services::download_manager::DownloadManager;
 use crate::services::utils;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::process::Stdio;
 use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +61,7 @@ impl NginxManager {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn emit_progress(app: &AppHandle, status: &str, message: &str) {
         let _ = app.emit(
             "download-progress",
@@ -81,18 +84,14 @@ impl NginxManager {
         if let Ok(entries) = std::fs::read_dir(&log_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() {
-                    if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
-                        let _ = std::fs::remove_file(&path);
-                    }
+                if path.is_file() && std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+                    let _ = std::fs::remove_file(&path);
                 }
             }
         }
         let pid_path = Self::get_pid_path();
-        if pid_path.exists() {
-            if std::fs::OpenOptions::new().write(true).open(&pid_path).is_err() {
-                let _ = std::fs::remove_file(&pid_path);
-            }
+        if pid_path.exists() && std::fs::OpenOptions::new().write(true).open(&pid_path).is_err() {
+            let _ = std::fs::remove_file(&pid_path);
         }
     }
 
@@ -114,7 +113,7 @@ impl NginxManager {
                 let stderr = String::from_utf8_lossy(&o.stderr).to_string();
                 stderr
                     .split('/')
-                    .last()
+                    .next_back()
                     .map(|v| v.trim().to_string())
             })
     }
@@ -132,7 +131,7 @@ impl NginxManager {
         Self::emit_progress(app, "extracting", "Installing Nginx via Homebrew...");
 
         let install = utils::run_blocking(|| {
-            Command::new("brew")
+            Command::new(utils::brew_path())
                 .args(["install", "nginx"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -178,13 +177,15 @@ impl NginxManager {
         let url = format!("https://nginx.org/download/nginx-{}.zip", version);
         let archive_path = nginx_dir.join("nginx.zip");
 
-        DownloadManager::download_file(app, "nginx", &url, &archive_path).await?;
+        // SHA-256 of nginx-1.28.2.zip; update together with `version`.
+        let sha256 = "6af87a4a0968111ff22a9bc75e32f4abb01ca2fe8c8ee3507d344fdbded8f7ad";
+        DownloadManager::download_file(app, "nginx", &url, &archive_path, Some(sha256)).await?;
         DownloadManager::extract_zip(app, "nginx", &archive_path, &nginx_dir).await?;
 
         let _ = std::fs::remove_file(&archive_path);
 
         // Flatten: extracted zip creates nginx-1.28.2/ subdirectory
-        utils::flatten_extracted_dir(&nginx_dir, "nginx-")?;
+        utils::flatten_extracted_dir(&nginx_dir, &format!("nginx-{}", version))?;
 
         // Generate default config
         Self::ensure_config()?;
@@ -202,15 +203,8 @@ impl NginxManager {
     // ── read configured port ────────────────────────────────────────
 
     fn read_configured_ports() -> (u16, u16) {
-        let settings_path = crate::config::paths::get_config_dir().join("settings.toml");
-        if settings_path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&settings_path) {
-                if let Ok(config) = toml::from_str::<crate::config::app_config::AppConfig>(&content) {
-                    return (config.nginx_port, config.nginx_ssl_port);
-                }
-            }
-        }
-        (8080, 8443)
+        let config = crate::config::app_config::AppConfig::load_file();
+        (config.nginx_port, config.nginx_ssl_port)
     }
 
     // ── get_info ────────────────────────────────────────────────────
@@ -271,15 +265,41 @@ impl NginxManager {
 
         let config = Self::get_config_path();
 
-        let output = Command::new(&binary)
-            .arg("-c")
-            .arg(&config)
-            .output()
-            .map_err(|e| AppError::Process(format!("Failed to start Nginx: {}", e)))?;
+        // nginx for Windows does not daemonize: `.output()` would wait for it forever.
+        // Detach it and rely on the PID file below.
+        #[cfg(target_os = "windows")]
+        #[allow(clippy::zombie_processes)] // detached on purpose; `stop` uses `-s stop`
+        {
+            let mut child = Command::new(&binary)
+                .arg("-c")
+                .arg(&config)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| AppError::Process(format!("Failed to start Nginx: {}", e)))?;
+            // A config error or a busy port makes it exit right away.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(AppError::Process(format!(
+                    "Nginx exited during startup ({}); see the nginx error log",
+                    status
+                )));
+            }
+        }
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(AppError::Process(format!("Failed to start Nginx: {}", stderr)));
+        #[cfg(not(target_os = "windows"))]
+        {
+            let output = Command::new(&binary)
+                .arg("-c")
+                .arg(&config)
+                .output()
+                .map_err(|e| AppError::Process(format!("Failed to start Nginx: {}", e)))?;
+
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(AppError::Process(format!("Failed to start Nginx: {}", stderr)));
+            }
         }
 
         // Wait for PID file
@@ -306,7 +326,13 @@ impl NginxManager {
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok());
 
-        if binary.exists() && config.exists() {
+        // `-s stop` signals the PID in the file; after a reboot it may be an unrelated process
+        let stale = pid.is_some_and(|pid| !utils::is_our_process(pid, &["nginx"]));
+        if stale {
+            log::info!("Nginx PID file is stale, not signalling it");
+        }
+
+        if binary.exists() && config.exists() && !stale {
             let _ = Command::new(&binary)
                 .arg("-c")
                 .arg(&config)
@@ -428,7 +454,7 @@ impl NginxManager {
         // Use root (parent of phpmyadmin dir) instead of alias to avoid
         // nginx's known issue with alias + nested PHP location blocks
         let pma_root = utils::to_forward_slash(
-            &pma_dir.parent().unwrap_or(&pma_dir).to_path_buf(),
+            pma_dir.parent().unwrap_or(&pma_dir),
         );
         let fastcgi_params = utils::to_forward_slash(&paths::get_nginx_config_dir().join("fastcgi_params"));
         format!(
@@ -468,7 +494,7 @@ impl NginxManager {
             let existing = std::fs::read_to_string(&config_path).unwrap_or_default();
             let has_pma = existing.contains("^~ /phpmyadmin");
             let current_port_str = format!("fastcgi_pass 127.0.0.1:{}", php_port);
-            let current_listen_str = format!("listen {} default_server", listen_port);
+            let current_listen_str = format!("listen 127.0.0.1:{} default_server", listen_port);
             !existing.contains("fastcgi_pass")
                 || existing.contains("\nuser ")
                 || pma_installed != has_pma
@@ -510,7 +536,7 @@ http {{
     include "{sites_enabled}/*.conf";
 
     server {{
-        listen {listen_port} default_server;
+        listen 127.0.0.1:{listen_port} default_server;
         server_name localhost;
         root "{default_root}";
         index index.php index.html index.htm;

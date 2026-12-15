@@ -108,6 +108,16 @@ pnpm tauri build
 - [pnpm](https://pnpm.io/) >= 8
 - [Rust](https://rustup.rs/) >= 1.77
 
+## Security
+
+- **Local only** — Nginx, PHP-FPM and MariaDB listen on `127.0.0.1`. Nothing is reachable from your network.
+- **Verified downloads** — mkcert, Nginx, MariaDB, PHP and phpMyAdmin are pinned to a version and checked against a SHA-256 before they are installed.
+- **Secrets in the OS keychain** — the OpenRouter API key is stored in the macOS Keychain or Windows Credential Manager, not in the settings file.
+- **AI actions need your approval** — the assistant can read status on its own; starting or stopping services, creating or deleting sites and writing files wait for Allow / Deny.
+- **Minimal webview permissions** — the UI can only open URLs, pick folders and install updates; a Content Security Policy is enforced.
+
+Found a vulnerability? Please open a [private security advisory](https://github.com/unkownpr/lokcalDev/security/advisories/new).
+
 ## Tech Stack
 
 | Layer | Technology |

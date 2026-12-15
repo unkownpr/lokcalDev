@@ -195,30 +195,78 @@ fn get_tool_definitions() -> Vec<Value> {
     ]
 }
 
-// ── Config Reader ─────────────────────────────────────────────────
-
-fn read_config() -> AppConfig {
-    let settings_path = paths::get_config_dir().join("settings.toml");
-    if settings_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&settings_path) {
-            if let Ok(config) = toml::from_str::<AppConfig>(&content) {
-                return config;
-            }
-        }
-    }
-    AppConfig::default()
+/// A stalled connection must not leave the chat stuck in "streaming" forever:
+/// fail when connecting takes too long or no byte arrives for a while.
+fn http_client() -> Result<reqwest::Client, AppError> {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(90))
+        .build()
+        .map_err(|e| AppError::Service(format!("Failed to create HTTP client: {}", e)))
 }
+
+/// Cut the complete lines off the front of an SSE byte buffer. Decoding happens per
+/// line, so a multi-byte character split across two network chunks stays intact.
+fn take_lines(buffer: &mut Vec<u8>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = buffer.drain(..=end).collect();
+        lines.push(String::from_utf8_lossy(&line).trim().to_string());
+    }
+    lines
+}
+
+/// Tool arguments come from the model. Truncated or malformed JSON is an error,
+/// not "no arguments": defaults would otherwise create or overwrite things.
+fn parse_tool_args(arguments: &str) -> Result<Value, AppError> {
+    if arguments.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(arguments)
+        .map_err(|e| AppError::Config(format!("Invalid tool arguments: {}", e)))
+}
+
+fn required_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, AppError> {
+    args[key]
+        .as_str()
+        .ok_or_else(|| AppError::Config(format!("Missing required argument '{}'", key)))
+}
+
+/// The chat request that is allowed to stream (0 = none). The webview numbers its
+/// requests; every chunk carries that number so a late chunk of an older request is
+/// ignored there, and the older stream ends here as soon as it is no longer active.
+static ACTIVE_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn is_active(request_id: u64) -> bool {
+    ACTIVE_REQUEST.load(std::sync::atomic::Ordering::SeqCst) == request_id
+}
+
+/// Stop `request_id` if it is still the active one. A cancel that arrives after a
+/// newer request started must not stop that newer request.
+pub fn cancel_stream(request_id: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _ = ACTIVE_REQUEST.compare_exchange(request_id, 0, SeqCst, SeqCst);
+}
+
+/// More parallel tool calls than this in one reply is a broken or hostile stream.
+const MAX_TOOL_CALLS: usize = 32;
 
 // ── Fetch Models ──────────────────────────────────────────────────
 
 pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = http_client()?
         .get("https://openrouter.ai/api/v1/models")
         .header("Authorization", format!("Bearer {}", api_key))
         .send()
         .await
         .map_err(|e| AppError::Service(format!("Failed to fetch models: {}", e)))?;
+
+    if !resp.status().is_success() {
+        return Err(AppError::Service(format!(
+            "OpenRouter rejected the request ({})",
+            resp.status()
+        )));
+    }
 
     let body: Value = resp
         .json()
@@ -241,11 +289,21 @@ pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
 
 // ── Chat Stream ───────────────────────────────────────────────────
 
-pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<(), AppError> {
-    let config = read_config();
+pub async fn chat_stream(
+    app: &AppHandle,
+    request_id: u64,
+    messages: Vec<AiMessage>,
+) -> Result<(), AppError> {
+    ACTIVE_REQUEST.store(request_id, std::sync::atomic::Ordering::SeqCst);
+    let emit = |chunk: AiStreamChunk| {
+        let mut payload = serde_json::to_value(&chunk).unwrap_or_default();
+        payload["requestId"] = json!(request_id);
+        let _ = app.emit("ai-stream", payload);
+    };
+    let config = AppConfig::load();
 
     if config.openrouter_api_key.is_empty() {
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "error".to_string(),
             content: None,
             tool_calls: None,
@@ -281,8 +339,7 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         "stream": true,
     });
 
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = http_client()?
         .post("https://openrouter.ai/api/v1/chat/completions")
         .header("Authorization", format!("Bearer {}", config.openrouter_api_key))
         .header("Content-Type", "application/json")
@@ -293,10 +350,13 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         .await
         .map_err(|e| AppError::Service(format!("OpenRouter request failed: {}", e)))?;
 
+    if !is_active(request_id) {
+        return Ok(());
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         let error_body = resp.text().await.unwrap_or_default();
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "error".to_string(),
             content: None,
             tool_calls: None,
@@ -307,13 +367,16 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
 
     let mut stream = resp.bytes_stream();
     let mut accumulated_tool_calls: Vec<AiToolCall> = Vec::new();
-    let mut buffer = String::new();
+    let mut buffer: Vec<u8> = Vec::new();
 
     while let Some(chunk_result) = stream.next().await {
+        if !is_active(request_id) {
+            return Ok(()); // cancelled or superseded; dropping the stream closes the request
+        }
         let bytes = match chunk_result {
             Ok(b) => b,
             Err(e) => {
-                let _ = app.emit("ai-stream", AiStreamChunk {
+                emit(AiStreamChunk {
                     chunk_type: "error".to_string(),
                     content: None,
                     tool_calls: None,
@@ -323,13 +386,10 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
             }
         };
 
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        buffer.extend_from_slice(&bytes);
 
         // Process complete SSE lines
-        while let Some(line_end) = buffer.find('\n') {
-            let line = buffer[..line_end].trim().to_string();
-            buffer = buffer[line_end + 1..].to_string();
-
+        for line in take_lines(&mut buffer) {
             if line.is_empty() || !line.starts_with("data: ") {
                 continue;
             }
@@ -337,14 +397,14 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
             let data = &line[6..];
             if data == "[DONE]" {
                 if !accumulated_tool_calls.is_empty() {
-                    let _ = app.emit("ai-stream", AiStreamChunk {
+                    emit(AiStreamChunk {
                         chunk_type: "tool_calls".to_string(),
                         content: None,
                         tool_calls: Some(accumulated_tool_calls.clone()),
                         error: None,
                     });
                 }
-                let _ = app.emit("ai-stream", AiStreamChunk {
+                emit(AiStreamChunk {
                     chunk_type: "done".to_string(),
                     content: None,
                     tool_calls: None,
@@ -359,7 +419,7 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
                     .as_str()
                     .or_else(|| parsed["choices"][0]["error"]["message"].as_str())
                 {
-                    let _ = app.emit("ai-stream", AiStreamChunk {
+                    emit(AiStreamChunk {
                         chunk_type: "error".to_string(),
                         content: None,
                         tool_calls: None,
@@ -372,7 +432,7 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
                 // Handle content delta
                 if let Some(content) = delta["content"].as_str() {
                     if !content.is_empty() {
-                        let _ = app.emit("ai-stream", AiStreamChunk {
+                        emit(AiStreamChunk {
                             chunk_type: "content".to_string(),
                             content: Some(content.to_string()),
                             tool_calls: None,
@@ -385,6 +445,9 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
                 if let Some(tool_calls) = delta["tool_calls"].as_array() {
                     for tc in tool_calls {
                         let index = tc["index"].as_u64().unwrap_or(0) as usize;
+                        if index >= MAX_TOOL_CALLS {
+                            continue;
+                        }
 
                         // Ensure vector is large enough
                         while accumulated_tool_calls.len() <= index {
@@ -413,16 +476,19 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         }
     }
 
+    if !is_active(request_id) {
+        return Ok(());
+    }
     // If stream ended without [DONE], still emit tool calls + done
     if !accumulated_tool_calls.is_empty() {
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "tool_calls".to_string(),
             content: None,
             tool_calls: Some(accumulated_tool_calls),
             error: None,
         });
     }
-    let _ = app.emit("ai-stream", AiStreamChunk {
+    emit(AiStreamChunk {
         chunk_type: "done".to_string(),
         content: None,
         tool_calls: None,
@@ -439,7 +505,7 @@ pub fn execute_tool(
     tool_name: &str,
     arguments: &str,
 ) -> Result<String, AppError> {
-    let args: Value = serde_json::from_str(arguments).unwrap_or(json!({}));
+    let args = parse_tool_args(arguments)?;
 
     match tool_name {
         "list_services" => {
@@ -518,8 +584,8 @@ pub fn execute_tool(
         }
 
         "create_site" => {
-            let name = args["name"].as_str().unwrap_or("New Site");
-            let domain = args["domain"].as_str().unwrap_or("site.test");
+            let name = required_arg(&args, "name")?;
+            let domain = required_arg(&args, "domain")?;
             let php_version = args["php_version"].as_str().unwrap_or("8.3");
             // Templates need the async TemplateManager + AppHandle, which tools don't have.
             let template_note = match args["template"].as_str() {
@@ -529,7 +595,7 @@ pub fn execute_tool(
                 _ => "",
             };
 
-            let config = read_config();
+            let config = AppConfig::load();
             let document_root = std::path::Path::new(&config.sites_directory)
                 .join(domain.split('.').next().unwrap_or(domain))
                 .to_string_lossy()
@@ -574,9 +640,9 @@ pub fn execute_tool(
         }
 
         "write_file" => {
-            let domain = args["domain"].as_str().unwrap_or("");
-            let filename = args["filename"].as_str().unwrap_or("");
-            let content = args["content"].as_str().unwrap_or("");
+            let domain = required_arg(&args, "domain")?;
+            let filename = required_arg(&args, "filename")?;
+            let content = required_arg(&args, "content")?;
 
             let sites = SiteManager::list()?;
             let site = sites
@@ -663,5 +729,53 @@ pub fn execute_tool(
         }
 
         _ => Err(AppError::Service(format!("Unknown tool: {}", tool_name))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn take_lines_keeps_a_character_split_across_chunks() {
+        // "ş" is 0xC5 0x9F; the network may deliver the two bytes separately.
+        let mut buffer = b"data: a\ndata: \xC5".to_vec();
+        assert_eq!(take_lines(&mut buffer), vec!["data: a"]);
+        buffer.extend_from_slice(b"\x9F\r\n\ndata: tail");
+        assert_eq!(take_lines(&mut buffer), vec!["data: \u{15F}", ""]);
+        assert_eq!(buffer, b"data: tail");
+    }
+
+    #[test]
+    fn cancel_stops_only_the_request_it_names() {
+        use std::sync::atomic::Ordering::SeqCst;
+        ACTIVE_REQUEST.store(7, SeqCst);
+        assert!(is_active(7));
+        // A late cancel for an older request must not stop the current one.
+        cancel_stream(3);
+        assert!(is_active(7));
+        cancel_stream(7);
+        assert!(!is_active(7));
+    }
+
+    #[test]
+    fn parse_tool_args_rejects_truncated_json() {
+        assert_eq!(parse_tool_args("").unwrap(), json!({}));
+        assert_eq!(
+            parse_tool_args(r#"{"domain":"a.test"}"#).unwrap()["domain"],
+            "a.test"
+        );
+        let err = parse_tool_args(r#"{"domain":"a.te"#).unwrap_err();
+        assert!(err.to_string().contains("Invalid tool arguments"), "{err}");
+    }
+
+    #[test]
+    fn required_arg_reports_the_missing_key() {
+        let args = json!({ "domain": "a.test", "content": "" });
+        assert_eq!(required_arg(&args, "domain").unwrap(), "a.test");
+        // An empty string is a value (an empty file is legitimate); a missing key is not.
+        assert_eq!(required_arg(&args, "content").unwrap(), "");
+        let err = required_arg(&args, "filename").unwrap_err();
+        assert!(err.to_string().contains("'filename'"), "{err}");
     }
 }

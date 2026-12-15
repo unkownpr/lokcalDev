@@ -1,0 +1,38 @@
+komut: cd src-tauri && cargo test --locked --lib download_manager
+dosya: src-tauri/src/services/download_manager.rs
+bul: "if actual.eq_ignore_ascii_case(expected) {"
+degistir: "if !actual.eq_ignore_ascii_case(expected) {"
+hash: f36c36b169ac20ae
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: 6b431d838a70199b
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.73s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 2 tests
+test services::download_manager::tests::verify_sha256_accepts_matching_hash_in_any_case ... FAILED
+test services::download_manager::tests::verify_sha256_rejects_different_content ... FAILED
+
+failures:
+
+---- services::download_manager::tests::verify_sha256_accepts_matching_hash_in_any_case stdout ----
+
+thread 'services::download_manager::tests::verify_sha256_accepts_matching_hash_in_any_case' (704) panicked at src/services/download_manager.rs:268:9:
+assertion failed: DownloadManager::verify_sha256(&actual, ABC).is_ok()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- services::download_manager::tests::verify_sha256_rejects_different_content stdout ----
+
+thread 'services::download_manager::tests::verify_sha256_rejects_different_content' (705) panicked at src/services/download_manager.rs:275:66:
+called `Result::unwrap_err()` on an `Ok` value: ()
+
+
+failures:
+    services::download_manager::tests::verify_sha256_accepts_matching_hash_in_any_case
+    services::download_manager::tests::verify_sha256_rejects_different_content
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

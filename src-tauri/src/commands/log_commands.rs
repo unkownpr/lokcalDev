@@ -19,39 +19,40 @@ pub struct LogLine {
     pub line: String,
 }
 
-/// Validate that the given path is inside the logs directory
-fn validate_log_path(path: &str) -> Result<std::path::PathBuf, AppError> {
-    let logs_dir = paths::get_logs_dir();
+/// Resolve `path` and require it to be inside `dir` (the logs directory).
+fn validate_path_in(dir: &std::path::Path, path: &str) -> Result<std::path::PathBuf, AppError> {
+    let invalid = || AppError::Config("Invalid log file path".to_string());
     let requested = std::path::Path::new(path);
+    let canonical_dir = std::fs::canonicalize(dir)?;
 
-    // Canonicalize the logs dir (it must exist)
-    std::fs::create_dir_all(&logs_dir)?;
-    let canonical_logs = std::fs::canonicalize(&logs_dir)?;
-
-    // For the requested path, canonicalize the parent dir and append the filename
-    // This handles both existing and not-yet-existing files
     let canonical_requested = if requested.exists() {
         std::fs::canonicalize(requested)?
     } else {
-        // If file doesn't exist, check parent
-        let parent = requested.parent().ok_or_else(|| {
-            AppError::Config("Invalid log file path".to_string())
-        })?;
-        let canonical_parent = std::fs::canonicalize(parent).map_err(|_| {
-            AppError::Config("Invalid log file path".to_string())
-        })?;
-        canonical_parent.join(requested.file_name().ok_or_else(|| {
-            AppError::Config("Invalid log file path".to_string())
-        })?)
+        // A dangling symlink "does not exist" but writing to it creates its target,
+        // which can be anywhere.
+        if requested.symlink_metadata().is_ok() {
+            return Err(invalid());
+        }
+        // Not created yet: resolve the parent and append the file name.
+        let parent = requested.parent().ok_or_else(invalid)?;
+        std::fs::canonicalize(parent)
+            .map_err(|_| invalid())?
+            .join(requested.file_name().ok_or_else(invalid)?)
     };
 
-    if !canonical_requested.starts_with(&canonical_logs) {
+    if !canonical_requested.starts_with(&canonical_dir) {
         return Err(AppError::Config(
             "Access denied: path is outside the logs directory".to_string(),
         ));
     }
 
     Ok(canonical_requested)
+}
+
+fn validate_log_path(path: &str) -> Result<std::path::PathBuf, AppError> {
+    let logs_dir = paths::get_logs_dir();
+    std::fs::create_dir_all(&logs_dir)?;
+    validate_path_in(&logs_dir, path)
 }
 
 #[tauri::command]
@@ -88,7 +89,7 @@ pub fn log_read_file(path: String, lines: Option<usize>) -> Result<Vec<String>, 
 
     // Keep only the last `count` lines in memory; decode lossily so a line with
     // invalid UTF-8 doesn't get dropped.
-    let count = lines.unwrap_or(500);
+    let count = lines.unwrap_or(500).min(10_000);
     let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::with_capacity(count);
     let mut buf = Vec::new();
     loop {
@@ -216,4 +217,53 @@ pub fn log_clear_file(path: String) -> Result<(), AppError> {
     std::fs::write(&validated_path, "")?;
     log::info!("Cleared log file: {}", validated_path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_tree(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("lokcaldev-test-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::write(root.join("logs/nginx.log"), "line").unwrap();
+        std::fs::write(root.join("secret.txt"), "secret").unwrap();
+        root
+    }
+
+    #[test]
+    fn log_path_must_stay_inside_the_logs_dir() {
+        let root = temp_tree("log-path");
+        let logs = root.join("logs");
+        let s = |p: std::path::PathBuf| p.to_string_lossy().to_string();
+
+        let ok = validate_path_in(&logs, &s(logs.join("nginx.log"))).unwrap();
+        assert!(ok.ends_with("logs/nginx.log") || ok.ends_with("logs\\nginx.log"), "{ok:?}");
+        // Not created yet is fine as long as it is inside.
+        assert!(validate_path_in(&logs, &s(logs.join("new.log"))).is_ok());
+
+        let outside = validate_path_in(&logs, &s(root.join("secret.txt"))).unwrap_err();
+        assert!(outside.to_string().contains("outside the logs directory"), "{outside}");
+        let dotdot = validate_path_in(&logs, &s(logs.join("..").join("secret.txt"))).unwrap_err();
+        assert!(dotdot.to_string().contains("outside the logs directory"), "{dotdot}");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_logs_dir_are_rejected() {
+        let root = temp_tree("log-symlink");
+        let logs = root.join("logs");
+        std::os::unix::fs::symlink(root.join("secret.txt"), logs.join("leak.log")).unwrap();
+        std::os::unix::fs::symlink(root.join("not-there.txt"), logs.join("dangling.log")).unwrap();
+
+        let leak = validate_path_in(&logs, &logs.join("leak.log").to_string_lossy()).unwrap_err();
+        assert!(leak.to_string().contains("outside the logs directory"), "{leak}");
+        let dangling = validate_path_in(&logs, &logs.join("dangling.log").to_string_lossy()).unwrap_err();
+        assert!(dangling.to_string().contains("Invalid log file path"), "{dangling}");
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -1,0 +1,35 @@
+komut: cd src-tauri && cargo test --locked --lib php_manager
+dosya: src-tauri/src/services/php_manager.rs
+bul: "|| !extension.chars().all("
+degistir: "|| extension.chars().all("
+hash: d476c1c87fabc0fc
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: ddb43c4f8d76e760
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.36s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 5 tests
+test services::php_manager::tests::ini_inputs_that_load_code_are_rejected ... FAILED
+test services::php_manager::tests::set_directive_appends_missing_key ... ok
+test services::php_manager::tests::toggle_extension_off_and_on ... ok
+test services::php_manager::tests::validate_version_accepts_only_supported ... ok
+test services::php_manager::tests::set_directive_replaces_existing_key ... ok
+
+failures:
+
+---- services::php_manager::tests::ini_inputs_that_load_code_are_rejected stdout ----
+
+thread 'services::php_manager::tests::ini_inputs_that_load_code_are_rejected' (3816) panicked at src/services/php_manager.rs:803:9:
+assertion failed: PhpManager::validate_extension_name("/tmp/x.so").is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    services::php_manager::tests::ini_inputs_that_load_code_are_rejected
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`

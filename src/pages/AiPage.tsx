@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
-import Markdown from "react-markdown"
+import Markdown, { type Components } from "react-markdown"
+import { open } from "@tauri-apps/plugin-shell"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -12,6 +13,7 @@ import {
   Send,
   Trash2,
   Loader2,
+  Square,
   Wrench,
   AlertCircle,
 } from "lucide-react"
@@ -23,6 +25,23 @@ const EXAMPLE_PROMPTS = [
   "Create a site called myapp.test",
   "Write a hello world index.php for myapp.test",
 ]
+
+// Model output is untrusted: links never navigate the webview and images never hit the network.
+const markdownComponents: Components = {
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault()
+        if (href && /^https?:\/\//i.test(href)) open(href)
+      }}
+      onAuxClick={(e) => e.preventDefault()}
+    >
+      {children}
+    </a>
+  ),
+  img: ({ alt }) => <span>{alt}</span>,
+}
 
 function ToolCallCard({ name, args }: { name: string; args: string }) {
   let parsedArgs = ""
@@ -87,7 +106,7 @@ function MessageBubble({ message }: { message: AiMessage }) {
       <div className="max-w-[85%] space-y-2">
         {message.content && (
           <div className="prose prose-sm dark:prose-invert max-w-none rounded-2xl rounded-bl-sm bg-muted px-4 py-2.5 text-sm">
-            <Markdown>{message.content}</Markdown>
+            <Markdown components={markdownComponents}>{message.content}</Markdown>
           </div>
         )}
         {message.toolCalls?.map((tc) => (
@@ -99,7 +118,17 @@ function MessageBubble({ message }: { message: AiMessage }) {
 }
 
 export function AiPage() {
-  const { messages, streaming, error, sendMessage, clearMessages } = useAiStore()
+  const {
+    messages,
+    streaming,
+    error,
+    pendingApproval,
+    sendMessage,
+    clearMessages,
+    approveToolCalls,
+    denyToolCalls,
+    stopStreaming,
+  } = useAiStore()
   const { config } = useSettingsStore()
   const navigate = useNavigate()
   const [input, setInput] = useState("")
@@ -124,7 +153,7 @@ export function AiPage() {
 
   const handleSend = () => {
     const trimmed = input.trim()
-    if (!trimmed || streaming) return
+    if (!trimmed || streaming || pendingApproval) return
     setInput("")
     sendMessage(trimmed)
     // Reset textarea height
@@ -211,10 +240,27 @@ export function AiPage() {
                     {visibleMessages.map((msg, i) => (
                       <MessageBubble key={i} message={msg} />
                     ))}
+                    {pendingApproval && (
+                      <div className="flex items-center gap-2 px-4 py-2 pl-14">
+                        <span className="text-xs text-muted-foreground">
+                          The assistant wants to run the action(s) above.
+                        </span>
+                        <Button size="sm" onClick={approveToolCalls}>
+                          Allow
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={denyToolCalls}>
+                          Deny
+                        </Button>
+                      </div>
+                    )}
                     {streaming && (
                       <div className="flex items-center gap-2 px-4 py-2">
                         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                         <span className="text-xs text-muted-foreground">Thinking...</span>
+                        <Button size="sm" variant="outline" onClick={stopStreaming}>
+                          <Square className="mr-1.5 h-3 w-3" />
+                          Stop
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -242,13 +288,13 @@ export function AiPage() {
                   placeholder="Ask anything about your dev environment..."
                   rows={1}
                   className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2.5 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                  disabled={streaming}
+                  disabled={streaming || !!pendingApproval}
                 />
               </div>
               <Button
                 size="icon"
                 onClick={handleSend}
-                disabled={!input.trim() || streaming}
+                disabled={!input.trim() || streaming || !!pendingApproval}
                 className="h-10 w-10 shrink-0"
               >
                 {streaming ? (
