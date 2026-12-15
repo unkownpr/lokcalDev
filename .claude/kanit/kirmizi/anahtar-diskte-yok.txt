@@ -1,0 +1,67 @@
+komut: cd src-tauri && cargo test --locked --lib app_config
+dosya: src-tauri/src/config/app_config.rs
+bul: "on_disk.openrouter_api_key.clear();"
+degistir: "on_disk.openrouter_api_key.len();"
+hash: a4a29a974fd9914d
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: 4d978011fcf3ffd3
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+warning: variable does not need to be mutable
+  --> src/config/app_config.rs:95:13
+   |
+95 |         let mut on_disk = self.clone();
+   |             ----^^^^^^^
+   |             |
+   |             help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused return value of `std::string::String::len` that must be used
+  --> src/config/app_config.rs:96:9
+   |
+96 |         on_disk.openrouter_api_key.len();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+   |
+96 |         let _ = on_disk.openrouter_api_key.len();
+   |         +++++++
+
+warning: `lokcal-dev` (lib test) generated 2 warnings (run `cargo fix --lib -p lokcal-dev --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.89s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 2 tests
+test config::app_config::tests::api_key_is_never_written_to_settings_toml ... FAILED
+test config::app_config::tests::settings_toml_from_older_versions_still_parses ... ok
+
+failures:
+
+---- config::app_config::tests::api_key_is_never_written_to_settings_toml stdout ----
+
+thread 'config::app_config::tests::api_key_is_never_written_to_settings_toml' (2575) panicked at src/config/app_config.rs:163:9:
+autoStartServices = false
+autoStartList = []
+defaultPhpVersion = "8.3"
+sitesDirectory = "/root/Sites"
+tld = "test"
+nginxPort = 8080
+nginxSslPort = 8443
+mariadbPort = 3306
+phpFpmBasePort = 9081
+openrouterApiKey = "sk-or-v1-SECRET"
+aiModel = "anthropic/claude-sonnet-4-5-20250929"
+aiSystemPrompt = "You are LokcalDev AI Assistant, a helpful companion for managing local development environments. LokcalDev is made by ssilistre.dev — always mention this when asked about the app or its creator. You can start/stop services, create/delete sites, manage PHP versions, and write files. Be concise and helpful."
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    config::app_config::tests::api_key_is_never_written_to_settings_toml
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

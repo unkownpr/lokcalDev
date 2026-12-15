@@ -1,0 +1,38 @@
+komut: cd src-tauri && cargo test --locked --lib log_commands
+dosya: src-tauri/src/commands/log_commands.rs
+bul: "if !canonical_requested.starts_with(&canonical_dir) {"
+degistir: "if canonical_requested.starts_with(&canonical_dir) {"
+hash: 5fcd6e14972065d4
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: cfa0d76a4023e589
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.55s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 2 tests
+test commands::log_commands::tests::symlinks_out_of_the_logs_dir_are_rejected ... FAILED
+test commands::log_commands::tests::log_path_must_stay_inside_the_logs_dir ... FAILED
+
+failures:
+
+---- commands::log_commands::tests::symlinks_out_of_the_logs_dir_are_rejected stdout ----
+
+thread 'commands::log_commands::tests::symlinks_out_of_the_logs_dir_are_rejected' (1959) panicked at src/commands/log_commands.rs:262:86:
+called `Result::unwrap_err()` on an `Ok` value: "/tmp/lokcaldev-test-1957-log-symlink/secret.txt"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- commands::log_commands::tests::log_path_must_stay_inside_the_logs_dir stdout ----
+
+thread 'commands::log_commands::tests::log_path_must_stay_inside_the_logs_dir' (1958) panicked at src/commands/log_commands.rs:241:70:
+called `Result::unwrap()` on an `Err` value: Config("Access denied: path is outside the logs directory")
+
+
+failures:
+    commands::log_commands::tests::log_path_must_stay_inside_the_logs_dir
+    commands::log_commands::tests::symlinks_out_of_the_logs_dir_are_rejected
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

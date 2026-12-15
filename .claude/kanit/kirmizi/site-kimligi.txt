@@ -1,0 +1,34 @@
+komut: cd src-tauri && cargo test --locked --lib site_manager
+dosya: src-tauri/src/services/site_manager.rs
+bul: "if id.is_empty() || !id.chars().all("
+degistir: "if id.is_empty() || id.chars().all("
+hash: 398c228a5d5aa985
+temiz_cikis: 0
+kirmizi_cikis: 101
+ozet: 23fb8975c9b35274
+---
+   Compiling lokcal-dev v0.1.7 (/app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.88s
+     Running unittests src/lib.rs (target/debug/build/lokcal-dev/d5febeef9e5bac5a/out/app_lib-d5febeef9e5bac5a)
+
+running 4 tests
+test services::site_manager::tests::validate_document_root_accepts_absolute_dir ... ok
+test services::site_manager::tests::nginx_root_serves_public_for_laravel ... ok
+test services::site_manager::tests::site_file_accepts_only_uuid_like_ids ... FAILED
+test services::site_manager::tests::validate_document_root_rejects_bad_paths ... ok
+
+failures:
+
+---- services::site_manager::tests::site_file_accepts_only_uuid_like_ids stdout ----
+
+thread 'services::site_manager::tests::site_file_accepts_only_uuid_like_ids' (3195) panicked at src/services/site_manager.rs:489:9:
+assertion failed: SiteManager::get_site_file("../../x").is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    services::site_manager::tests::site_file_accepts_only_uuid_like_ids
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
