@@ -7,4 +7,4 @@ site-kimligi	Harf, rakam ve tire dışında karakter içeren site kimliği redde
 php-eklenti-adi	Yol içeren PHP eklenti adı reddedilir	src-tauri/src/services/php_manager.rs	cd src-tauri && cargo test --locked --lib php_manager	d476c1c87fabc0fc	2026-12-15T09:28	a33aa91
 sistem-semasi	Sistem veritabanı adları reddedilir, kullanıcı veritabanı adı kabul edilir	src-tauri/src/services/mariadb_manager.rs	cd src-tauri && cargo test --locked --lib mariadb_manager	a3b28da891971921	2026-12-15T09:28	a33aa91
 nginx-loopback	Site sunucu bloğu yalnız 127.0.0.1 dinler	src-tauri/src/services/nginx_config.rs	cd src-tauri && cargo test --locked --lib nginx_config	4486507df1db8e4b	2026-12-15T09:28	a33aa91
-ai-onay	Durum değiştiren AI aracı kullanıcı onayı olmadan çalışmaz	src/stores/aiStore.ts,tests/aiStore.test.ts	pnpm test tests/aiStore.test.ts	6e2518490238f8d6	2026-12-15T09:29	a33aa91
+ai-onay	Durum değiştiren AI aracı kullanıcı onayı olmadan çalışmaz	src/stores/aiStore.ts,tests/aiStore.test.ts	pnpm test tests/aiStore.test.ts	a699c1995513b279	2026-12-15T09:36	f3b32f9
