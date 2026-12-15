@@ -178,7 +178,9 @@ impl NginxManager {
         let url = format!("https://nginx.org/download/nginx-{}.zip", version);
         let archive_path = nginx_dir.join("nginx.zip");
 
-        DownloadManager::download_file(app, "nginx", &url, &archive_path).await?;
+        // SHA-256 of nginx-1.28.2.zip; update together with `version`.
+        let sha256 = "6af87a4a0968111ff22a9bc75e32f4abb01ca2fe8c8ee3507d344fdbded8f7ad";
+        DownloadManager::download_file(app, "nginx", &url, &archive_path, Some(sha256)).await?;
         DownloadManager::extract_zip(app, "nginx", &archive_path, &nginx_dir).await?;
 
         let _ = std::fs::remove_file(&archive_path);
@@ -202,15 +204,8 @@ impl NginxManager {
     // ── read configured port ────────────────────────────────────────
 
     fn read_configured_ports() -> (u16, u16) {
-        let settings_path = crate::config::paths::get_config_dir().join("settings.toml");
-        if settings_path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&settings_path) {
-                if let Ok(config) = toml::from_str::<crate::config::app_config::AppConfig>(&content) {
-                    return (config.nginx_port, config.nginx_ssl_port);
-                }
-            }
-        }
-        (8080, 8443)
+        let config = crate::config::app_config::AppConfig::load_file();
+        (config.nginx_port, config.nginx_ssl_port)
     }
 
     // ── get_info ────────────────────────────────────────────────────

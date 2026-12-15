@@ -195,20 +195,6 @@ fn get_tool_definitions() -> Vec<Value> {
     ]
 }
 
-// ── Config Reader ─────────────────────────────────────────────────
-
-fn read_config() -> AppConfig {
-    let settings_path = paths::get_config_dir().join("settings.toml");
-    if settings_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&settings_path) {
-            if let Ok(config) = toml::from_str::<AppConfig>(&content) {
-                return config;
-            }
-        }
-    }
-    AppConfig::default()
-}
-
 // ── Fetch Models ──────────────────────────────────────────────────
 
 pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
@@ -242,7 +228,7 @@ pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
 // ── Chat Stream ───────────────────────────────────────────────────
 
 pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<(), AppError> {
-    let config = read_config();
+    let config = AppConfig::load();
 
     if config.openrouter_api_key.is_empty() {
         let _ = app.emit("ai-stream", AiStreamChunk {
@@ -529,7 +515,7 @@ pub fn execute_tool(
                 _ => "",
             };
 
-            let config = read_config();
+            let config = AppConfig::load();
             let document_root = std::path::Path::new(&config.sites_directory)
                 .join(domain.split('.').next().unwrap_or(domain))
                 .to_string_lossy()

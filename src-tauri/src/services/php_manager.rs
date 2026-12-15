@@ -126,21 +126,18 @@ impl PhpManager {
         paths::get_logs_dir().join(format!("php-fpm-{}.log", version))
     }
 
-    // --- Download URLs (Windows only) ---
+    // --- Downloads (Windows only) ---
 
+    /// Zip file name on windows.php.net and its SHA-256 (from releases.json).
+    /// Bump the patch version and the hash together.
     #[cfg(target_os = "windows")]
-    fn get_download_url(version: &str) -> String {
-        let full_version = match version {
-            "8.1" => "8.1.31",
-            "8.2" => "8.2.28",
-            "8.3" => "8.3.16",
-            "8.4" => "8.4.4",
-            _ => "8.3.16",
-        };
-        format!(
-            "https://windows.php.net/downloads/releases/php-{}-nts-Win32-vs17-x64.zip",
-            full_version
-        )
+    fn get_download(version: &str) -> (&'static str, &'static str) {
+        match version {
+            "8.1" => ("php-8.1.34-nts-Win32-vs16-x64.zip", "9cfe246cb144076c16f5913a3ef88a474c3dd7e60f0f0c8bb95faf68674016cc"),
+            "8.2" => ("php-8.2.36-nts-Win32-vs16-x64.zip", "0b541b7e9db3c55b9324f3f1f30f084a340657d1b57ca4f7a3acaca6b2e8a799"),
+            "8.4" => ("php-8.4.28-nts-Win32-vs17-x64.zip", "c1f9280588b7b6ad7b518969022f0b0175f106fab9d0639ad0e4ce7cd47ac1ed"),
+            _ => ("php-8.3.37-nts-Win32-vs16-x64.zip", "38808a798485e1c0938dfcce7e942131415fc6c7834f83a5a85a4c4edb5539d6"),
+        }
     }
 
     // --- emit helper ---
@@ -296,10 +293,20 @@ impl PhpManager {
             )));
         }
 
-        let url = Self::get_download_url(version);
+        let (file, sha256) = Self::get_download(version);
         let archive_path = paths::get_php_dir().join(format!("php-{}.zip", version));
+        let dl_id = format!("php-{}", version);
+        let base = "https://windows.php.net/downloads/releases";
 
-        DownloadManager::download_file(app, &format!("php-{}", version), &url, &archive_path).await?;
+        // php.net moves a release to archives/ as soon as a newer patch ships
+        // (the old hard-coded URLs all ended up 404). Same file, same hash.
+        if DownloadManager::download_file(app, &dl_id, &format!("{}/{}", base, file), &archive_path, Some(sha256))
+            .await
+            .is_err()
+        {
+            DownloadManager::download_file(app, &dl_id, &format!("{}/archives/{}", base, file), &archive_path, Some(sha256))
+                .await?;
+        }
         DownloadManager::extract_zip(app, &format!("php-{}", version), &archive_path, &version_dir).await?;
 
         let _ = std::fs::remove_file(&archive_path);

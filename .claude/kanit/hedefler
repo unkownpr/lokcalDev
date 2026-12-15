@@ -1,0 +1,3 @@
+# Mutasyon hedefleri: para, yetki, güvenlik kapısı, veri kaybı taşıyan dosyalar.
+# Satır başına bir glob (proje köküne göre); `dizin/*` alt dizinleri de kapsar. Boş liste = denetim yok.
+# Bu listedeki bir dosya dalda değişirse `kanit.py durum` onu kapsayan TUTUYOR satırı ister.

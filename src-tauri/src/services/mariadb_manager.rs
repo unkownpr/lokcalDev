@@ -233,7 +233,9 @@ impl MariaDbManager {
         );
         let archive_path = base_dir.join("mariadb.zip");
 
-        DownloadManager::download_file(app, "mariadb", &url, &archive_path).await?;
+        // From archive.mariadb.org/mariadb-11.4.10/winx64-packages/sha256sums.txt; update with `version`.
+        let sha256 = "fb7c76f0804321ee373daa49145f2056d2d88f321b614130adeb05a1644ea003";
+        DownloadManager::download_file(app, "mariadb", &url, &archive_path, Some(sha256)).await?;
         DownloadManager::extract_zip(app, "mariadb", &archive_path, &base_dir).await?;
 
         let _ = std::fs::remove_file(&archive_path);

@@ -68,13 +68,11 @@ export const useAppStore = create<AppStore>((set) => ({
         autoStartServices()
       }
 
-      // Check for updates in background (non-blocking)
-      // Pre-check endpoint to avoid Rust-side ERROR logs when no release exists
-      fetch("https://github.com/unkownpr/lokcalDev/releases/latest/download/latest.json", { method: "HEAD" })
-        .then((res) => {
-          if (!res.ok) return
-          return tauri.checkForUpdate()
-        })
+      // Check for updates in background (non-blocking). No fetch() pre-check here:
+      // GitHub sends no CORS headers, so it always failed in the webview and the
+      // check never ran.
+      tauri
+        .checkForUpdate()
         .then((update) => {
           if (update) {
             set({

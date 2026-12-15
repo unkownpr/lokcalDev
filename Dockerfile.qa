@@ -1,0 +1,12 @@
+# Build and test image for `make qa`. Keeps cargo, node_modules and build output off the host.
+FROM rust:1-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup component add clippy
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && npm install -g pnpm@10.29.3 \
+    && pnpm config set store-dir /pnpm-store
+WORKDIR /app

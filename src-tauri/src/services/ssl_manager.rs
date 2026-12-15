@@ -33,34 +33,23 @@ impl SslManager {
         }
     }
 
-    fn get_download_url() -> String {
+    /// Release asset name suffix and its SHA-256 for this platform.
+    fn get_download_asset() -> (&'static str, &'static str) {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            format!(
-                "https://github.com/FiloSottile/mkcert/releases/download/v{}/mkcert-v{}-darwin-arm64",
-                MKCERT_VERSION, MKCERT_VERSION
-            )
+            ("darwin-arm64", "c8af0df44bce04359794dad8ea28d750437411d632748049d08644ffb66a60c6")
         }
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         {
-            format!(
-                "https://github.com/FiloSottile/mkcert/releases/download/v{}/mkcert-v{}-darwin-amd64",
-                MKCERT_VERSION, MKCERT_VERSION
-            )
+            ("darwin-amd64", "a32dfab51f1845d51e810db8e47dcf0e6b51ae3422426514bf5a2b8302e97d4e")
         }
         #[cfg(target_os = "windows")]
         {
-            format!(
-                "https://github.com/FiloSottile/mkcert/releases/download/v{}/mkcert-v{}-windows-amd64.exe",
-                MKCERT_VERSION, MKCERT_VERSION
-            )
+            ("windows-amd64.exe", "d2660b50a9ed59eada480750561c96abc2ed4c9a38c6a24d93e30e0977631398")
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
-            format!(
-                "https://github.com/FiloSottile/mkcert/releases/download/v{}/mkcert-v{}-linux-amd64",
-                MKCERT_VERSION, MKCERT_VERSION
-            )
+            ("linux-amd64", "6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52")
         }
     }
 
@@ -70,8 +59,12 @@ impl SslManager {
             return Err(AppError::Service("mkcert is already installed".to_string()));
         }
 
-        let url = Self::get_download_url();
-        DownloadManager::download_file(app, "mkcert", &url, &binary).await?;
+        let (asset, sha256) = Self::get_download_asset();
+        let url = format!(
+            "https://github.com/FiloSottile/mkcert/releases/download/v{0}/mkcert-v{0}-{1}",
+            MKCERT_VERSION, asset
+        );
+        DownloadManager::download_file(app, "mkcert", &url, &binary, Some(sha256)).await?;
 
         // Set executable permission
         #[cfg(unix)]

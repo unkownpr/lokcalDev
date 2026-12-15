@@ -69,8 +69,10 @@ impl TemplateManager {
         DownloadManager::download_file(
             app,
             &download_id,
+            // Not pinned on purpose: users expect the current WordPress, and it self-updates.
             "https://wordpress.org/latest.zip",
             &archive_path,
+            None,
         )
         .await?;
 
@@ -194,8 +196,10 @@ require_once ABSPATH . 'wp-settings.php';
         DownloadManager::download_file(
             app,
             &download_id,
-            "https://github.com/laravel/laravel/archive/refs/heads/master.zip",
+            // Pinned to the commit of release v13.11.0 instead of whatever `master` holds.
+            "https://github.com/laravel/laravel/archive/06d016a364a37430eec9cbc52209adce3d7667ce.zip",
             &archive_path,
+            None,
         )
         .await?;
 
@@ -238,8 +242,10 @@ require_once ABSPATH . 'wp-settings.php';
         DownloadManager::download_file(
             app,
             &download_id,
-            "https://github.com/bcosca/fatfree/archive/refs/heads/master.zip",
+            // Pinned to the commit of release 3.9.3 instead of whatever `master` holds.
+            "https://github.com/bcosca/fatfree/archive/1036a7dc6438f1d5905c21493afbf69a7c85dc4e.zip",
             &archive_path,
+            None,
         )
         .await?;
 

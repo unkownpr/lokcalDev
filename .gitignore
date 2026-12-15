@@ -29,3 +29,8 @@ build-mac.sh
 *.njsproj
 *.sln
 *.sw?
+
+# Local tooling
+.pnpm-store
+plans/
+.wt/
