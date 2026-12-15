@@ -446,7 +446,7 @@ impl NginxManager {
         // Use root (parent of phpmyadmin dir) instead of alias to avoid
         // nginx's known issue with alias + nested PHP location blocks
         let pma_root = utils::to_forward_slash(
-            &pma_dir.parent().unwrap_or(&pma_dir).to_path_buf(),
+            pma_dir.parent().unwrap_or(&pma_dir),
         );
         let fastcgi_params = utils::to_forward_slash(&paths::get_nginx_config_dir().join("fastcgi_params"));
         format!(

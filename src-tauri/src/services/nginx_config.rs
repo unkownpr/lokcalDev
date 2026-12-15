@@ -115,7 +115,7 @@ impl NginxConfigGenerator {
         let pma_dir = paths::get_phpmyadmin_dir();
         if pma_dir.join("index.php").exists() {
             let pma_root = utils::to_forward_slash(
-                &pma_dir.parent().unwrap_or(&pma_dir).to_path_buf(),
+                pma_dir.parent().unwrap_or(&pma_dir),
             );
             config.push_str(&format!(
                 r#"

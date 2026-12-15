@@ -1,3 +1,12 @@
-# Mutasyon hedefleri: para, yetki, güvenlik kapısı, veri kaybı taşıyan dosyalar.
-# Satır başına bir glob (proje köküne göre); `dizin/*` alt dizinleri de kapsar. Boş liste = denetim yok.
-# Bu listedeki bir dosya dalda değişirse `kanit.py durum` onu kapsayan TUTUYOR satırı ister.
+# Mutasyon hedefleri: güvenlik kapısı ve veri kaybı taşıyan dosyalar.
+# Satır başına bir glob (proje köküne göre). Bu listedeki bir dosya dalda değişirse
+# `kanit.py durum` onu kapsayan TUTUYOR satırı ister.
+src-tauri/src/services/download_manager.rs
+src-tauri/src/services/utils.rs
+src-tauri/src/commands/log_commands.rs
+src-tauri/src/config/app_config.rs
+src-tauri/src/services/site_manager.rs
+src-tauri/src/services/php_manager.rs
+src-tauri/src/services/mariadb_manager.rs
+src-tauri/src/services/nginx_config.rs
+src/stores/aiStore.ts
