@@ -21,6 +21,8 @@ export interface AiToolCall {
 
 export interface AiStreamChunk {
   chunkType: "content" | "tool_calls" | "done" | "error"
+  /** Number of the chat request this chunk belongs to (set by the backend). */
+  requestId?: number
   content?: string
   toolCalls?: AiToolCall[]
   error?: string

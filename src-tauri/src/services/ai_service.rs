@@ -232,21 +232,20 @@ fn required_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, AppError> {
         .ok_or_else(|| AppError::Config(format!("Missing required argument '{}'", key)))
 }
 
-/// Only the newest stream may emit: starting a chat or pressing Stop bumps this, and an
-/// older stream sees the change and ends (it would otherwise leak into the next reply).
-static STREAM_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The chat request that is allowed to stream (0 = none). The webview numbers its
+/// requests; every chunk carries that number so a late chunk of an older request is
+/// ignored there, and the older stream ends here as soon as it is no longer active.
+static ACTIVE_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn next_generation() -> u64 {
-    STREAM_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+fn is_active(request_id: u64) -> bool {
+    ACTIVE_REQUEST.load(std::sync::atomic::Ordering::SeqCst) == request_id
 }
 
-fn is_current(generation: u64) -> bool {
-    STREAM_GENERATION.load(std::sync::atomic::Ordering::SeqCst) == generation
-}
-
-/// Stop the running chat stream, if any.
-pub fn cancel_stream() {
-    next_generation();
+/// Stop `request_id` if it is still the active one. A cancel that arrives after a
+/// newer request started must not stop that newer request.
+pub fn cancel_stream(request_id: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _ = ACTIVE_REQUEST.compare_exchange(request_id, 0, SeqCst, SeqCst);
 }
 
 /// More parallel tool calls than this in one reply is a broken or hostile stream.
@@ -290,12 +289,21 @@ pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
 
 // ── Chat Stream ───────────────────────────────────────────────────
 
-pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<(), AppError> {
-    let generation = next_generation();
+pub async fn chat_stream(
+    app: &AppHandle,
+    request_id: u64,
+    messages: Vec<AiMessage>,
+) -> Result<(), AppError> {
+    ACTIVE_REQUEST.store(request_id, std::sync::atomic::Ordering::SeqCst);
+    let emit = |chunk: AiStreamChunk| {
+        let mut payload = serde_json::to_value(&chunk).unwrap_or_default();
+        payload["requestId"] = json!(request_id);
+        let _ = app.emit("ai-stream", payload);
+    };
     let config = AppConfig::load();
 
     if config.openrouter_api_key.is_empty() {
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "error".to_string(),
             content: None,
             tool_calls: None,
@@ -342,10 +350,13 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         .await
         .map_err(|e| AppError::Service(format!("OpenRouter request failed: {}", e)))?;
 
+    if !is_active(request_id) {
+        return Ok(());
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         let error_body = resp.text().await.unwrap_or_default();
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "error".to_string(),
             content: None,
             tool_calls: None,
@@ -359,13 +370,13 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
     let mut buffer: Vec<u8> = Vec::new();
 
     while let Some(chunk_result) = stream.next().await {
-        if !is_current(generation) {
+        if !is_active(request_id) {
             return Ok(()); // cancelled or superseded; dropping the stream closes the request
         }
         let bytes = match chunk_result {
             Ok(b) => b,
             Err(e) => {
-                let _ = app.emit("ai-stream", AiStreamChunk {
+                emit(AiStreamChunk {
                     chunk_type: "error".to_string(),
                     content: None,
                     tool_calls: None,
@@ -386,14 +397,14 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
             let data = &line[6..];
             if data == "[DONE]" {
                 if !accumulated_tool_calls.is_empty() {
-                    let _ = app.emit("ai-stream", AiStreamChunk {
+                    emit(AiStreamChunk {
                         chunk_type: "tool_calls".to_string(),
                         content: None,
                         tool_calls: Some(accumulated_tool_calls.clone()),
                         error: None,
                     });
                 }
-                let _ = app.emit("ai-stream", AiStreamChunk {
+                emit(AiStreamChunk {
                     chunk_type: "done".to_string(),
                     content: None,
                     tool_calls: None,
@@ -408,7 +419,7 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
                     .as_str()
                     .or_else(|| parsed["choices"][0]["error"]["message"].as_str())
                 {
-                    let _ = app.emit("ai-stream", AiStreamChunk {
+                    emit(AiStreamChunk {
                         chunk_type: "error".to_string(),
                         content: None,
                         tool_calls: None,
@@ -421,7 +432,7 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
                 // Handle content delta
                 if let Some(content) = delta["content"].as_str() {
                     if !content.is_empty() {
-                        let _ = app.emit("ai-stream", AiStreamChunk {
+                        emit(AiStreamChunk {
                             chunk_type: "content".to_string(),
                             content: Some(content.to_string()),
                             tool_calls: None,
@@ -465,19 +476,19 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         }
     }
 
-    if !is_current(generation) {
+    if !is_active(request_id) {
         return Ok(());
     }
     // If stream ended without [DONE], still emit tool calls + done
     if !accumulated_tool_calls.is_empty() {
-        let _ = app.emit("ai-stream", AiStreamChunk {
+        emit(AiStreamChunk {
             chunk_type: "tool_calls".to_string(),
             content: None,
             tool_calls: Some(accumulated_tool_calls),
             error: None,
         });
     }
-    let _ = app.emit("ai-stream", AiStreamChunk {
+    emit(AiStreamChunk {
         chunk_type: "done".to_string(),
         content: None,
         tool_calls: None,
@@ -736,14 +747,15 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_stream_or_cancel_retires_the_older_one() {
-        let first = next_generation();
-        assert!(is_current(first));
-        let second = next_generation();
-        assert!(!is_current(first));
-        assert!(is_current(second));
-        cancel_stream();
-        assert!(!is_current(second));
+    fn cancel_stops_only_the_request_it_names() {
+        use std::sync::atomic::Ordering::SeqCst;
+        ACTIVE_REQUEST.store(7, SeqCst);
+        assert!(is_active(7));
+        // A late cancel for an older request must not stop the current one.
+        cancel_stream(3);
+        assert!(is_active(7));
+        cancel_stream(7);
+        assert!(!is_active(7));
     }
 
     #[test]

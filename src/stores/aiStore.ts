@@ -45,11 +45,15 @@ function dropAbortedReply(messages: AiMessage[]): AiMessage[] {
 
 // Bumped by stop/clear so a tool round that is still running does not continue the chat.
 let epoch = 0
+// Each chat request gets a number; the backend stamps it on every chunk, so chunks of
+// a stopped or superseded request are ignored.
+let requestId = 0
 
 export const useAiStore = create<AiStore>((set, get) => {
   // Streams the model's reply to `history`; tool calls it returns go to executeToolCalls.
   const streamReply = async (history: AiMessage[], round: number) => {
     const myEpoch = epoch
+    const myRequest = ++requestId
     const sent = history.filter((m) => !isEmptyAssistant(m))
     set({ messages: [...sent, { role: "assistant", content: "" }], streaming: true })
 
@@ -62,6 +66,7 @@ export const useAiStore = create<AiStore>((set, get) => {
 
     const unlisten = await listen<AiStreamChunk>("ai-stream", (event) => {
       const chunk = event.payload
+      if (chunk.requestId !== myRequest) return
 
       switch (chunk.chunkType) {
         case "content":
@@ -110,10 +115,15 @@ export const useAiStore = create<AiStore>((set, get) => {
       }
     })
 
+    // Stopped or cleared while the listener was being registered
+    if (myEpoch !== epoch) {
+      unlisten()
+      return
+    }
     set({ unlisten })
 
     try {
-      await tauri.aiChat(sent)
+      await tauri.aiChat(sent, myRequest)
     } catch (err) {
       // Stopped or cleared meanwhile: the late failure must not touch the newer state
       if (myEpoch !== epoch) return
@@ -216,7 +226,7 @@ export const useAiStore = create<AiStore>((set, get) => {
     stopStreaming: () => {
       epoch++
       // Unsubscribing alone leaves the backend streaming into the next reply
-      tauri.aiCancel().catch(() => {})
+      tauri.aiCancel(requestId).catch(() => {})
       const { unlisten } = get()
       if (unlisten) unlisten()
       set((state) => ({ streaming: false, unlisten: null, messages: dropAbortedReply(state.messages) }))
@@ -224,7 +234,7 @@ export const useAiStore = create<AiStore>((set, get) => {
 
     clearMessages: () => {
       epoch++
-      if (get().streaming) tauri.aiCancel().catch(() => {})
+      if (get().streaming) tauri.aiCancel(requestId).catch(() => {})
       const { unlisten } = get()
       if (unlisten) unlisten()
       set({ messages: [], streaming: false, error: null, unlisten: null, pendingApproval: null })

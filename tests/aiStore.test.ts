@@ -19,7 +19,12 @@ vi.mock("@/lib/tauri", () => ({
 import * as tauri from "@/lib/tauri"
 import { useAiStore } from "@/stores/aiStore"
 
-const emit = (payload: AiStreamChunk) => handler!({ payload })
+// The backend stamps every chunk with the id of the request it belongs to.
+const currentRequest = () => {
+  const calls = vi.mocked(tauri.aiChat).mock.calls
+  return calls[calls.length - 1][1]
+}
+const emit = (payload: AiStreamChunk) => handler!({ payload: { ...payload, requestId: currentRequest() } })
 const call = (id: string, name: string): AiToolCall => ({
   id,
   type: "function",
@@ -136,12 +141,26 @@ describe("aiStore streaming", () => {
     expect(useAiStore.getState().messages).toEqual([{ role: "user", content: "hi" }])
   })
 
-  it("stop cancels the backend stream", async () => {
+  it("stop cancels exactly the running request", async () => {
     await useAiStore.getState().sendMessage("hi")
-    expect(vi.mocked(tauri.aiCancel).mock.calls.length).toBe(0)
+    const running = currentRequest()
+    expect(vi.mocked(tauri.aiCancel).mock.calls).toEqual([])
     useAiStore.getState().stopStreaming()
-    expect(vi.mocked(tauri.aiCancel).mock.calls.length).toBe(1)
+    expect(vi.mocked(tauri.aiCancel).mock.calls).toEqual([[running]])
     expect(useAiStore.getState().streaming).toBe(false)
+  })
+
+  it("ignores chunks that belong to another request", async () => {
+    await useAiStore.getState().sendMessage("hi")
+    const stale = currentRequest() - 1
+    handler!({ payload: { chunkType: "content", content: "old reply", requestId: stale } })
+    handler!({ payload: { chunkType: "error", error: "old failure", requestId: stale } })
+    emit({ chunkType: "content", content: "new reply" })
+
+    const state = useAiStore.getState()
+    expect(state.error).toBeNull()
+    expect(state.streaming).toBe(true)
+    expect(state.messages[state.messages.length - 1].content).toBe("new reply")
   })
 
   it("stop during an approved round skips the calls not started yet", async () => {
