@@ -47,7 +47,8 @@ function SizeSetting({ label, desc, value, onCommit }: { label: string; desc: st
 
   const commit = (n: string, u: string) => {
     if (n === "") return
-    onCommit(n === "-1" ? n : n + u)
+    // A value without a unit is bytes: "5" would be a 5-byte limit, so default to M
+    onCommit(n === "-1" ? n : n + (u || "M"))
   }
 
   return (
@@ -161,7 +162,7 @@ export function PhpPage() {
   const installedVersions = versions.filter((v) => v.installed)
 
   useEffect(() => {
-    if (installedVersions.length > 0 && installedVersions.find((v) => v.version === selectedVersion)) {
+    if (versions.some((v) => v.installed && v.version === selectedVersion)) {
       fetchExtensions(selectedVersion)
       fetchIni(selectedVersion)
     }

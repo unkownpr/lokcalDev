@@ -30,6 +30,7 @@
         "img-src": "'self' data: https://ssilistre.dev",
         "style-src": "'self' 'unsafe-inline'"
       },
+      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173 https://ssilistre.dev",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },

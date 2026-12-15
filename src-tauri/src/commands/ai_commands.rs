@@ -13,6 +13,11 @@ pub async fn ai_chat(app: tauri::AppHandle, messages: Vec<AiMessage>) -> Result<
     ai_service::chat_stream(&app, messages).await
 }
 
+#[tauri::command]
+pub fn ai_cancel() {
+    ai_service::cancel_stream();
+}
+
 #[tauri::command(async)]
 pub fn ai_execute_tool(
     state: State<'_, AppState>,

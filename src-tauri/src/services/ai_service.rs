@@ -232,6 +232,23 @@ fn required_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, AppError> {
         .ok_or_else(|| AppError::Config(format!("Missing required argument '{}'", key)))
 }
 
+/// Only the newest stream may emit: starting a chat or pressing Stop bumps this, and an
+/// older stream sees the change and ends (it would otherwise leak into the next reply).
+static STREAM_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    STREAM_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+fn is_current(generation: u64) -> bool {
+    STREAM_GENERATION.load(std::sync::atomic::Ordering::SeqCst) == generation
+}
+
+/// Stop the running chat stream, if any.
+pub fn cancel_stream() {
+    next_generation();
+}
+
 /// More parallel tool calls than this in one reply is a broken or hostile stream.
 const MAX_TOOL_CALLS: usize = 32;
 
@@ -274,6 +291,7 @@ pub async fn fetch_models(api_key: &str) -> Result<Vec<AiModel>, AppError> {
 // ── Chat Stream ───────────────────────────────────────────────────
 
 pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<(), AppError> {
+    let generation = next_generation();
     let config = AppConfig::load();
 
     if config.openrouter_api_key.is_empty() {
@@ -341,6 +359,9 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
     let mut buffer: Vec<u8> = Vec::new();
 
     while let Some(chunk_result) = stream.next().await {
+        if !is_current(generation) {
+            return Ok(()); // cancelled or superseded; dropping the stream closes the request
+        }
         let bytes = match chunk_result {
             Ok(b) => b,
             Err(e) => {
@@ -444,6 +465,9 @@ pub async fn chat_stream(app: &AppHandle, messages: Vec<AiMessage>) -> Result<()
         }
     }
 
+    if !is_current(generation) {
+        return Ok(());
+    }
     // If stream ended without [DONE], still emit tool calls + done
     if !accumulated_tool_calls.is_empty() {
         let _ = app.emit("ai-stream", AiStreamChunk {
@@ -709,6 +733,17 @@ mod tests {
         buffer.extend_from_slice(b"\x9F\r\n\ndata: tail");
         assert_eq!(take_lines(&mut buffer), vec!["data: \u{15F}", ""]);
         assert_eq!(buffer, b"data: tail");
+    }
+
+    #[test]
+    fn a_newer_stream_or_cancel_retires_the_older_one() {
+        let first = next_generation();
+        assert!(is_current(first));
+        let second = next_generation();
+        assert!(!is_current(first));
+        assert!(is_current(second));
+        cancel_stream();
+        assert!(!is_current(second));
     }
 
     #[test]

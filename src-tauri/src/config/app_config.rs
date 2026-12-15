@@ -135,11 +135,16 @@ impl AppConfig {
         config
     }
 
+    /// The settings file is always written (without the key); a keychain failure is
+    /// reported afterwards so it cannot block saving the other settings.
     pub fn save(&self) -> Result<(), AppError> {
-        if self.openrouter_api_key != read_secret(API_KEY_ACCOUNT) {
-            store_secret(API_KEY_ACCOUNT, &self.openrouter_api_key)?;
-        }
-        self.write_file()
+        let key_stored = if self.openrouter_api_key != read_secret(API_KEY_ACCOUNT) {
+            store_secret(API_KEY_ACCOUNT, &self.openrouter_api_key)
+        } else {
+            Ok(())
+        };
+        self.write_file()?;
+        key_stored
     }
 }
 

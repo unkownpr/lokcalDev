@@ -317,6 +317,10 @@ export async function aiChat(messages: AiMessage[]): Promise<void> {
   return invoke<void>("ai_chat", { messages })
 }
 
+export async function aiCancel(): Promise<void> {
+  return invoke<void>("ai_cancel")
+}
+
 export async function aiExecuteTool(toolName: string, toolArguments: string): Promise<string> {
   return invoke<string>("ai_execute_tool", { toolName, arguments: toolArguments })
 }

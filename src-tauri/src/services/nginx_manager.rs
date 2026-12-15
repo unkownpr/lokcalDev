@@ -270,7 +270,7 @@ impl NginxManager {
         #[cfg(target_os = "windows")]
         #[allow(clippy::zombie_processes)] // detached on purpose; `stop` uses `-s stop`
         {
-            Command::new(&binary)
+            let mut child = Command::new(&binary)
                 .arg("-c")
                 .arg(&config)
                 .stdin(Stdio::null())
@@ -278,6 +278,14 @@ impl NginxManager {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|e| AppError::Process(format!("Failed to start Nginx: {}", e)))?;
+            // A config error or a busy port makes it exit right away.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(AppError::Process(format!(
+                    "Nginx exited during startup ({}); see the nginx error log",
+                    status
+                )));
+            }
         }
 
         #[cfg(not(target_os = "windows"))]

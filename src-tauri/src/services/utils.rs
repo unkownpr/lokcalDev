@@ -256,16 +256,21 @@ pub fn to_forward_slash(path: &Path) -> String {
 /// a user's document root holding unrelated directories with a similar name.
 pub fn flatten_extracted_dir(base_dir: &Path, dir_name: &str) -> Result<(), AppError> {
     let sub_dir = base_dir.join(dir_name);
-    if sub_dir.is_dir() {
-        for entry in std::fs::read_dir(&sub_dir)? {
-            let entry = entry?;
-            let dest = base_dir.join(entry.file_name());
-            if !dest.exists() {
-                std::fs::rename(entry.path(), &dest)?;
-            }
-        }
-        let _ = std::fs::remove_dir_all(&sub_dir);
+    if !sub_dir.is_dir() {
+        // Reporting success here would leave the files nested one level down.
+        return Err(AppError::Download(format!(
+            "Archive did not contain the expected '{}' directory",
+            dir_name
+        )));
     }
+    for entry in std::fs::read_dir(&sub_dir)? {
+        let entry = entry?;
+        let dest = base_dir.join(entry.file_name());
+        if !dest.exists() {
+            std::fs::rename(entry.path(), &dest)?;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&sub_dir);
     Ok(())
 }
 
@@ -378,13 +383,14 @@ mod tests {
     }
 
     #[test]
-    fn flatten_extracted_dir_without_match_changes_nothing() {
+    fn flatten_extracted_dir_without_match_fails_and_changes_nothing() {
         let base = temp_dir("flatten-none");
         std::fs::create_dir_all(base.join("wordpress-old")).unwrap();
         std::fs::write(base.join("wordpress-old").join("keep"), "keep").unwrap();
 
-        flatten_extracted_dir(&base, "wordpress").unwrap();
+        let err = flatten_extracted_dir(&base, "wordpress").unwrap_err();
 
+        assert!(err.to_string().contains("'wordpress'"), "{err}");
         assert!(base.join("wordpress-old").join("keep").exists());
         assert!(!base.join("keep").exists());
         std::fs::remove_dir_all(&base).unwrap();

@@ -131,6 +131,8 @@ export const useAiStore = create<AiStore>((set, get) => {
 
     const toolMessages: AiMessage[] = []
     for (const tc of toolCalls) {
+      // Stopped or cleared: the calls not started yet must not run
+      if (myEpoch !== epoch) return
       try {
         const result = await tauri.aiExecuteTool(tc.function.name, tc.function.arguments)
         toolMessages.push({ role: "tool", content: result, toolCallId: tc.id })
@@ -213,6 +215,8 @@ export const useAiStore = create<AiStore>((set, get) => {
 
     stopStreaming: () => {
       epoch++
+      // Unsubscribing alone leaves the backend streaming into the next reply
+      tauri.aiCancel().catch(() => {})
       const { unlisten } = get()
       if (unlisten) unlisten()
       set((state) => ({ streaming: false, unlisten: null, messages: dropAbortedReply(state.messages) }))
@@ -220,6 +224,7 @@ export const useAiStore = create<AiStore>((set, get) => {
 
     clearMessages: () => {
       epoch++
+      if (get().streaming) tauri.aiCancel().catch(() => {})
       const { unlisten } = get()
       if (unlisten) unlisten()
       set({ messages: [], streaming: false, error: null, unlisten: null, pendingApproval: null })

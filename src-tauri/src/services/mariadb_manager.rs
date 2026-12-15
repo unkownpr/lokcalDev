@@ -318,10 +318,15 @@ impl MariaDbManager {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(AppError::Process(format!(
-                "mysql_install_db failed: {}",
-                stderr
-            )));
+            // The installer can exit non-zero on warnings after the system tables exist.
+            if data_dir.join("mysql").exists() {
+                log::warn!("mysql_install_db reported problems: {}", stderr);
+            } else {
+                return Err(AppError::Process(format!(
+                    "mysql_install_db failed: {}",
+                    stderr
+                )));
+            }
         }
 
         log::info!("MariaDB initialized in {}", data_dir.display());

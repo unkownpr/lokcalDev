@@ -177,6 +177,7 @@ pub fn run() {
             // AI commands
             commands::ai_commands::ai_fetch_models,
             commands::ai_commands::ai_chat,
+            commands::ai_commands::ai_cancel,
             commands::ai_commands::ai_execute_tool,
         ])
         .build(tauri::generate_context!())

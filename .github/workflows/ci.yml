@@ -17,6 +17,9 @@ jobs:
     # Branch pushes already run this; the pull_request trigger is for forks only.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # pwsh on Windows only reports the last command's exit code
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +27,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the proof ledger compares against the merge base with main
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'

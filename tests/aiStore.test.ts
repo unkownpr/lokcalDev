@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@/lib/tauri", () => ({
   aiChat: vi.fn(async () => {}),
   aiExecuteTool: vi.fn(async () => "RESULT"),
+  aiCancel: vi.fn(async () => {}),
 }))
 
 import * as tauri from "@/lib/tauri"
@@ -133,5 +134,29 @@ describe("aiStore streaming", () => {
     expect(unlistenFn).toHaveBeenCalledTimes(1)
     expect(useAiStore.getState().streaming).toBe(false)
     expect(useAiStore.getState().messages).toEqual([{ role: "user", content: "hi" }])
+  })
+
+  it("stop cancels the backend stream", async () => {
+    await useAiStore.getState().sendMessage("hi")
+    expect(vi.mocked(tauri.aiCancel).mock.calls.length).toBe(0)
+    useAiStore.getState().stopStreaming()
+    expect(vi.mocked(tauri.aiCancel).mock.calls.length).toBe(1)
+    expect(useAiStore.getState().streaming).toBe(false)
+  })
+
+  it("stop during an approved round skips the calls not started yet", async () => {
+    await useAiStore.getState().sendMessage("hi")
+    emit({ chunkType: "tool_calls", toolCalls: [call("1", "create_site"), call("2", "delete_site")] })
+    emit({ chunkType: "done" })
+    await vi.waitFor(() => expect(useAiStore.getState().pendingApproval).not.toBeNull())
+
+    // The user presses Stop while the first tool is still running.
+    vi.mocked(tauri.aiExecuteTool).mockImplementationOnce(async () => {
+      useAiStore.getState().stopStreaming()
+      return "RESULT"
+    })
+    await useAiStore.getState().approveToolCalls()
+
+    expect(vi.mocked(tauri.aiExecuteTool).mock.calls).toEqual([["create_site", "{}"]])
   })
 })
